@@ -238,6 +238,8 @@ extension FullViewer: WKNavigationDelegate {
     static func reader(selectors: [String: [String]]) -> WKWebView {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .nonPersistent()
+        // Its scripts would bring back what was left out, such as questions about cookies.
+        configuration.defaultWebpagePreferences.allowsContentJavaScript = false
         // Parts taken away stay away here too.
         configuration.userContentController.addUserScript(WKUserScript(source: PageScript.hide(selectors), injectionTime: .atDocumentStart,
                                                                        forMainFrameOnly: false, in: .kami))
