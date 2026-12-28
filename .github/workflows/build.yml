@@ -13,6 +13,9 @@ on:
       only:
         description: "UI tests to run, by name with spaces between (empty: everything)"
         default: ""
+      times:
+        description: "How often to run each of them"
+        default: "1"
 
 permissions:
   contents: read
@@ -77,11 +80,13 @@ jobs:
         if: ${{ !cancelled() }}
         env:
           ONLY: ${{ inputs.only }}
+          TIMES: ${{ inputs.times || '1' }}
         run: |
           set -o pipefail
           TESTS=()
           for name in $ONLY; do TESTS+=("-only-testing:KamiUITests/BrowserUITests/$name"); done
-          [ ${#TESTS[@]} -gt 0 ] || TESTS=(-only-testing:KamiUITests)
+          if [ "$TIMES" -gt 1 ]; then TESTS+=(-test-iterations "$TIMES"); fi
+          [ -n "$ONLY" ] || TESTS=(-only-testing:KamiUITests)
           xcrun simctl bootstatus "$UDID" -b
           # Typed text must reach the field: no hardware keyboard, no first-use keyboard tips.
           defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool false

@@ -188,7 +188,10 @@ final class BrowserUITests: XCTestCase {
         app.launchArguments = ["-keep"]
         app.launchEnvironment = [:]
         app.launch()
-        XCTAssertTrue(see("テストの入口", 30))
+        if !see("テストの入口", 30) {
+            shot("98-second-start")
+            XCTFail("nothing after the second start, state \(app.state.rawValue)")
+        }
         XCTAssertEqual(app.buttons["タブ一覧"].value as? String, "2")
     }
 
