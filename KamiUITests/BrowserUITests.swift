@@ -217,6 +217,7 @@ final class BrowserUITests: XCTestCase {
     }
 
     func testAProfileWithAPassword() {
+        continueAfterFailure = true
         openMenu("プロフィール")
         XCTAssertTrue(app.buttons["新しいプロフィール"].waitForExistence(timeout: 5))
         app.buttons["新しいプロフィール"].tap()
@@ -276,6 +277,7 @@ final class BrowserUITests: XCTestCase {
     }
 
     func testTakingAPartAwayAndKeepingThePage() {
+        continueAfterFailure = true
         let advert = app.webViews.staticTexts["じゃまな広告"]
         XCTAssertTrue(advert.waitForExistence(timeout: 5))
         let place = advert.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.5))
@@ -297,8 +299,10 @@ final class BrowserUITests: XCTestCase {
         shotRow.tap()
         XCTAssertTrue(app.buttons["写真アプリに送る"].waitForExistence(timeout: 6))
         shot("26-whole-page")
-        app.swipeDown(velocity: .fast)
-        if app.navigationBars.firstMatch.exists { app.navigationBars.firstMatch.swipeDown(velocity: .fast) }
+        let bar = app.navigationBars.firstMatch
+        bar.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2))
+            .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.95)))
+        XCTAssertTrue(bar.waitForNonExistence(timeout: 5), "the pictures did not go away")
 
         pageMenu("ページを保存")
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "identifier == 'notice' AND label CONTAINS 'ページを保存しました'")).firstMatch.waitForExistence(timeout: 40))
@@ -307,8 +311,10 @@ final class BrowserUITests: XCTestCase {
         XCTAssertTrue(keptRow.waitForExistence(timeout: 6))
         shot("27-kept-list")
         keptRow.tap()
-        XCTAssertTrue(app.webViews["kept-page"].staticTexts["テストの入口"].waitForExistence(timeout: 10))
+        Thread.sleep(forTimeInterval: 2)
         shot("28-kept-page")
+        let words = app.webViews.staticTexts.matching(NSPredicate(format: "label == 'テストの入口'")).allElementsBoundByIndex
+        XCTAssertTrue(words.contains { $0.isHittable }, "the kept page shows nothing")
     }
 
     func testSettings() {

@@ -126,7 +126,6 @@ final class RootViewController: UIViewController {
     }
 
     private func show() {
-        if presentedViewController != nil { dismiss(animated: false) }
         if let old = screen {
             old.leave()
             old.willMove(toParent: nil)
@@ -139,6 +138,8 @@ final class RootViewController: UIViewController {
         view.pin(new.view)
         new.didMove(toParent: self)
         setNeedsStatusBarAppearanceUpdate()
+        // The menu or the password box it came from is still up: an empty profile asks for words after that.
+        if presentedViewController != nil { dismiss(animated: false) { [weak new] in new?.askForWords() } }
     }
 
     override var childForStatusBarHidden: UIViewController? { screen }

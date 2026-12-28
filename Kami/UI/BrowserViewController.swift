@@ -117,9 +117,14 @@ final class BrowserViewController: UIViewController {
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         if shownPage == nil { showCurrent() }
-        // The first time there is nothing to show: ask for words at once.
-        if !askedForWords, browser.session.current.url == nil, presentedViewController == nil { showSearch(.newTab) }
+        askForWords()
+    }
+
+    /// The first time there is nothing to show: ask for words at once.
+    func askForWords() {
+        guard !askedForWords, view.window != nil, presentedViewController == nil else { return }
         askedForWords = true
+        if browser.session.current.url == nil { showSearch(.newTab) }
     }
 
     override func viewSafeAreaInsetsDidChange() {
@@ -348,7 +353,11 @@ final class BrowserViewController: UIViewController {
         if presentedViewController != nil { dismiss(animated: false, completion: show) } else { show() }
     }
 
-    private func showMenu() { present(MainMenu(enter: { [weak self] in self?.enter($0) }), detents: [.medium(), .large()]) }
+    private func showMenu() {
+        // High enough for every row, so that nothing hides below the edge.
+        let whole = UISheetPresentationController.Detent.custom { min($0.maximumDetentValue, 640) }
+        present(MainMenu(enter: { [weak self] in self?.enter($0) }), detents: [whole, .large()])
+    }
 
     func showRestore() { present(NavigationStack { RestoreView() }) }
 
@@ -473,12 +482,15 @@ extension BrowserViewController {
             panel.bottomAnchor.constraint(equalTo: view.bottomAnchor), panel.topAnchor.constraint(equalTo: bottom.topAnchor, constant: -44),
         ])
         picker = panel
+        // The panel is higher than the bar: the end of the page can still be brought above it.
+        page.webView.scrollView.contentInset.bottom = 44
     }
 
     private func endPicking() {
         guard let picker else { return }
         picker.removeFromSuperview()
         self.picker = nil
+        shownPage?.webView.scrollView.contentInset.bottom = 0
         shownPage?.webView.evaluateJavaScript("globalThis.__kamiPick && globalThis.__kamiPick.stop()", in: nil, in: .kami) { _ in }
     }
 
