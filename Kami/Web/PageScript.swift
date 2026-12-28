@@ -60,4 +60,127 @@ enum PageScript {
       return { summary: (meta('description') || meta('og:description')).slice(0, 300), icon: icon ? icon.href : '', small: small ? small.href : '' };
     })()
     """
+
+    static let selection = """
+    (() => {
+      const e = document.activeElement;
+      if (e && typeof e.selectionStart === 'number' && e.selectionEnd > e.selectionStart) return e.value.slice(e.selectionStart, e.selectionEnd);
+      return String(getSelection());
+    })()
+    """
+
+    private static func json<T: Encodable>(_ value: T) -> String {
+        (try? JSONEncoder().encode(value)).flatMap { String(data: $0, encoding: .utf8) } ?? "null"
+    }
+
+    /// Takes parts of pages away with a style sheet of its own, so a page's rules about scripts do not matter.
+    static func hide(_ selectors: [String: [String]]) -> String {
+        """
+        (() => {
+          const all = \(json(selectors)), mine = all[location.hostname.toLowerCase()] || [];
+          const sheet = globalThis.__kamiHide || (globalThis.__kamiHide = new CSSStyleSheet());
+          while (sheet.cssRules.length) sheet.deleteRule(0);
+          for (const s of mine) try { sheet.insertRule(s + '{display:none!important}'); } catch {}
+          const put = () => { if (!document.adoptedStyleSheets.includes(sheet)) document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet]; };
+          if (mine.length) { put(); addEventListener('DOMContentLoaded', put); addEventListener('load', put); }
+        })();
+        """
+    }
+
+    /// Each script stands alone: a mistake in one leaves the others working.
+    static func own(_ script: OwnScript) -> String {
+        """
+        ((site, host) => {
+          if (site !== '*' && host !== site && !host.endsWith('.' + site)) return;
+        \(script.code)
+        })(\(json(script.site)), location.hostname.toLowerCase());
+        """
+    }
+
+    /// Choosing a part to take away. A clear sheet lies over the page, so that frames can be chosen too and
+    /// nothing on the page reacts.
+    static let pick = """
+    (() => {
+      if (globalThis.__kamiPick) globalThis.__kamiPick.stop();
+      const root = document.documentElement, make = css => { const d = document.createElement('div'); for (const k in css) d.style.setProperty(k, css[k], 'important'); root.append(d); return d; };
+      const sheet = make({ position: 'fixed', inset: '0', 'z-index': '2147483646', background: 'transparent', display: 'block' });
+      const frame = make({ position: 'fixed', 'z-index': '2147483647', 'pointer-events': 'none', display: 'none', background: 'rgba(207,61,34,.25)', border: '2px solid rgb(207,61,34)', 'box-sizing': 'border-box' });
+      let path = [], at = 0;
+      const draw = () => {
+        const e = path[at];
+        if (!e) return frame.style.setProperty('display', 'none', 'important');
+        const r = e.getBoundingClientRect();
+        for (const [k, v] of Object.entries({ display: 'block', left: r.left + 'px', top: r.top + 'px', width: r.width + 'px', height: r.height + 'px' })) frame.style.setProperty(k, v, 'important');
+      };
+      const one = (parent, s) => { try { return parent.querySelectorAll(s).length === 1; } catch { return false; } };
+      const name = el => {
+        const parts = [];
+        for (let e = el; e && e !== document.body && e !== root; e = e.parentElement) {
+          if (e.id && !/\\d{3,}/.test(e.id) && one(document, '#' + CSS.escape(e.id))) return ['#' + CSS.escape(e.id), ...parts].join(' > ');
+          let s = CSS.escape(e.localName) + [...e.classList].filter(c => !/\\d{3,}/.test(c)).slice(0, 3).map(c => '.' + CSS.escape(c)).join('');
+          const all = [...e.parentElement.children];
+          if (all.filter(x => x.matches(s)).length > 1) s += `:nth-child(${all.indexOf(e) + 1})`;
+          parts.unshift(s);
+          if (parts.length > 1 && one(document, parts.join(' > '))) return parts.join(' > ');
+        }
+        return ['body', ...parts].join(' > ');
+      };
+      const choose = e => {
+        e.preventDefault(); e.stopImmediatePropagation();
+        const el = document.elementsFromPoint(e.clientX, e.clientY).find(x => x !== sheet && x !== frame && x !== root && x !== document.body);
+        path = []; at = 0;
+        for (let p = el; p && p !== document.body && p !== root; p = p.parentElement) path.push(p);
+        draw();
+      };
+      sheet.addEventListener('click', choose, true);
+      addEventListener('scroll', draw, { capture: true, passive: true });
+      globalThis.__kamiPick = {
+        wider() {
+          const now = path[at] && path[at].getBoundingClientRect();
+          while (at + 1 < path.length) { at++; const r = path[at].getBoundingClientRect(); if (Math.abs(r.width - now.width) + Math.abs(r.height - now.height) > 2) break; }
+          draw();
+        },
+        narrower() { if (at > 0) at--; draw(); },
+        chosen() { const e = path[at]; return e ? { selector: name(e), words: (e.innerText || e.alt || e.localName).trim().replace(/\\s+/g, ' ').slice(0, 60) } : null; },
+        stop() { sheet.remove(); frame.remove(); removeEventListener('scroll', draw, { capture: true }); globalThis.__kamiPick = null; },
+      };
+    })();
+    """
+
+    /// Bars that stay while a page scrolls would be in every piece of a whole-page picture.
+    static let holdBars = """
+    (() => {
+      const held = globalThis.__kamiHeld = [];
+      for (const e of document.querySelectorAll('body *')) {
+        const p = getComputedStyle(e).position;
+        if (p === 'fixed' || p === 'sticky') { held.push([e, e.style.getPropertyValue('visibility'), e.style.getPropertyPriority('visibility'), e.style.getPropertyValue('position'), e.style.getPropertyPriority('position')]);
+          if (p === 'fixed') e.style.setProperty('visibility', 'hidden', 'important'); else e.style.setProperty('position', 'static', 'important'); }
+      }
+    })();
+    """
+    static let releaseBars = """
+    (() => { for (const [e, v, a, p, b] of globalThis.__kamiHeld || []) { e.style.setProperty('visibility', v, a); e.style.setProperty('position', p, b); } globalThis.__kamiHeld = null; })();
+    """
+
+    /// The words of a page, piece by piece, for the translation.
+    static let words = """
+    (() => {
+      const skip = 'script,style,noscript,textarea,code,pre,svg,[translate=no],.notranslate';
+      const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+      const nodes = [];
+      while (walk.nextNode() && nodes.length < 4000) {
+        const n = walk.currentNode, t = n.data.trim();
+        if (t.length < 2 || !/\\p{L}/u.test(t) || !n.parentElement || n.parentElement.closest(skip)) continue;
+        nodes.push([n, n.data]);
+      }
+      globalThis.__kamiWords = nodes;
+      return { lang: document.documentElement.lang || '', words: nodes.map(n => n[1].trim()) };
+    })()
+    """
+    /// Arguments: at, words.
+    static let putWords = """
+    const nodes = globalThis.__kamiWords || [];
+    words.forEach((w, i) => { const n = nodes[at + i]; if (n) n[0].data = n[1].replace(/^(\\s*)[\\s\\S]*?(\\s*)$/, (_, a, b) => a + w + b); });
+    """
+    static let originalWords = "(() => { for (const [n, t] of globalThis.__kamiWords || []) n.data = t; globalThis.__kamiWords = null; })();"
 }

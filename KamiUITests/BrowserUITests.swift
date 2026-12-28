@@ -190,4 +190,131 @@ final class BrowserUITests: XCTestCase {
         XCTAssertTrue(see("テストの入口", 30))
         XCTAssertEqual(app.buttons["タブ一覧"].value as? String, "2")
     }
+
+    private func openMenu(_ entry: String) {
+        app.buttons["メニュー"].tap()
+        let row = app.buttons[entry].firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 5), "no \(entry) in the menu")
+        if !row.isHittable { app.swipeUp() }
+        row.tap()
+    }
+
+    func testTwoPages() {
+        link("一番目").press(forDuration: 1)
+        XCTAssertTrue(app.buttons["もう1つの画面で開く"].waitForExistence(timeout: 5))
+        app.buttons["もう1つの画面で開く"].tap()
+        XCTAssertTrue(see("一番目のページ"))
+        XCTAssertTrue(app.webViews.staticTexts["テストの入口"].exists, "the first page went away")
+        let grip = app.otherElements["split-grip"]
+        XCTAssertTrue(grip.waitForExistence(timeout: 4))
+        shot("20-two-pages")
+        // To the lower end: the upper page stays.
+        let from = grip.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        from.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.96)))
+        XCTAssertTrue(grip.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(see("テストの入口"))
+        XCTAssertEqual(app.buttons["タブ一覧"].value as? String, "2")
+    }
+
+    func testAProfileWithAPassword() {
+        openMenu("プロフィール")
+        XCTAssertTrue(app.buttons["新しいプロフィール"].waitForExistence(timeout: 5))
+        app.buttons["新しいプロフィール"].tap()
+        let name = app.textFields["profile-name"]
+        XCTAssertTrue(name.waitForExistence(timeout: 5))
+        name.tap()
+        name.typeText("Secret")
+        app.secureTextFields["new-password"].tap()
+        app.secureTextFields["new-password"].typeText("abcd12")
+        app.secureTextFields["new-password-again"].tap()
+        app.secureTextFields["new-password-again"].typeText("abcd12")
+        shot("21-new-profile")
+        let make = app.buttons["make-profile"]
+        if !make.isHittable { app.swipeUp() }
+        make.tap()
+        let row = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Secret'")).firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 10))
+        // Out to the page and in again by the chip.
+        app.navigationBars.buttons.firstMatch.tap()
+        let chip = app.buttons["Secret"].firstMatch
+        XCTAssertTrue(chip.waitForExistence(timeout: 5))
+        shot("22-menu")
+        chip.tap()
+        // Empty profile: the search opens.
+        XCTAssertTrue(app.textFields["search-field"].waitForExistence(timeout: 8))
+        app.buttons["やめる"].tap()
+        XCTAssertEqual(app.buttons["タブ一覧"].value as? String, "1")
+        shot("23-secret")
+
+        // After the app has ended it is locked, and the everyday profile shows.
+        XCUIDevice.shared.press(.home)
+        Thread.sleep(forTimeInterval: 1.5)
+        app.terminate()
+        app.launchArguments = ["-keep"]
+        app.launchEnvironment = [:]
+        app.launch()
+        XCTAssertTrue(see("テストの入口", 30))
+        app.buttons["メニュー"].tap()
+        XCTAssertTrue(chip.waitForExistence(timeout: 5))
+        chip.tap()
+        let password = app.secureTextFields["unlock-password"]
+        XCTAssertTrue(password.waitForExistence(timeout: 5))
+        password.tap()
+        password.typeText("wrong\n")
+        XCTAssertTrue(app.staticTexts["パスワードが違います。"].waitForExistence(timeout: 8))
+        shot("24-unlock")
+        password.tap()
+        password.typeText("abcd12\n")
+        XCTAssertTrue(app.textFields["search-field"].waitForExistence(timeout: 10))
+    }
+
+    private func pageMenu(_ entry: String) {
+        app.buttons["このページの操作"].tap()
+        XCTAssertTrue(app.buttons[entry].waitForExistence(timeout: 5))
+        if !app.buttons[entry].isHittable { app.swipeUp() }
+        app.buttons[entry].tap()
+    }
+
+    func testTakingAPartAwayAndKeepingThePage() {
+        let advert = app.webViews.staticTexts["じゃまな広告"]
+        XCTAssertTrue(advert.waitForExistence(timeout: 5))
+        let place = advert.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.5))
+        pageMenu("項目を消す")
+        XCTAssertTrue(app.buttons["消す"].waitForExistence(timeout: 5))
+        Thread.sleep(forTimeInterval: 0.5)
+        place.tap()
+        shot("25-pick")
+        app.buttons["消す"].tap()
+        notice("消しました")
+        XCTAssertTrue(advert.waitForNonExistence(timeout: 5))
+
+        pageMenu("全体スクショ")
+        let seen = app.buttons["notice-action"]
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "identifier == 'notice' AND label CONTAINS '保存しました'")).firstMatch.waitForExistence(timeout: 40))
+        seen.tap()
+        let shotRow = app.buttons.matching(NSPredicate(format: "label CONTAINS 'テストの入口'")).firstMatch
+        XCTAssertTrue(shotRow.waitForExistence(timeout: 6))
+        shotRow.tap()
+        XCTAssertTrue(app.buttons["写真アプリに送る"].waitForExistence(timeout: 6))
+        shot("26-whole-page")
+        app.swipeDown(velocity: .fast)
+        if app.navigationBars.firstMatch.exists { app.navigationBars.firstMatch.swipeDown(velocity: .fast) }
+
+        pageMenu("ページを保存")
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "identifier == 'notice' AND label CONTAINS 'ページを保存しました'")).firstMatch.waitForExistence(timeout: 40))
+        app.buttons["notice-action"].tap()
+        let keptRow = app.buttons.matching(NSPredicate(format: "label CONTAINS 'テストの入口'")).firstMatch
+        XCTAssertTrue(keptRow.waitForExistence(timeout: 6))
+        shot("27-kept-list")
+        keptRow.tap()
+        XCTAssertTrue(app.webViews["kept-page"].staticTexts["テストの入口"].waitForExistence(timeout: 10))
+        shot("28-kept-page")
+    }
+
+    func testSettings() {
+        openMenu("設定")
+        XCTAssertTrue(app.staticTexts["テーマ"].waitForExistence(timeout: 5))
+        shot("29-settings-half")
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label CONTAINS '自作JavaScript'")).firstMatch.exists)
+    }
 }

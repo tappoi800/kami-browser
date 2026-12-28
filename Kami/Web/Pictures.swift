@@ -2,46 +2,43 @@ import UIKit
 
 /// Page pictures and site icons, on disk and briefly in memory.
 final class Pictures {
-    private let folder: URL
+    private let vault: Vault
     private let memory = NSCache<NSString, UIImage>()
 
-    init(folder: URL) {
-        self.folder = folder
+    init(vault: Vault) {
+        self.vault = vault
         memory.countLimit = 150
-        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     }
 
-    private func file(_ name: String) -> URL { folder.appendingPathComponent(name) }
+    func holds(_ name: String) -> Bool { memory.object(forKey: name as NSString) != nil || vault.holds(name) }
 
     func image(_ name: String) -> UIImage? {
         if let image = memory.object(forKey: name as NSString) { return image }
-        guard let image = UIImage(contentsOfFile: file(name).path)?.preparingForDisplay() else { return nil }
+        guard let image = vault.read(name).flatMap({ UIImage(data: $0) })?.preparingForDisplay() else { return nil }
         memory.setObject(image, forKey: name as NSString)
         return image
     }
 
     func save(_ image: UIImage, as name: String) {
         memory.setObject(image, forKey: name as NSString)
-        let file = file(name)
+        let vault = vault
         DispatchQueue.global(qos: .utility).async {
-            let data = name.hasPrefix("icon") ? image.pngData() : image.jpegData(compressionQuality: 0.75)
-            try? data?.write(to: file, options: .atomic)
+            if let data = name.hasPrefix("icon") ? image.pngData() : image.jpegData(compressionQuality: 0.75) { try? vault.write(data, as: name) }
         }
     }
+
+    /// A picture that is already in its file form.
+    func keep(_ data: Data, as name: String) { try? vault.write(data, as: name) }
 
     func copy(_ from: String, to: String) { if let image = image(from) { save(image, as: to) } }
 
     func remove(_ name: String) {
         memory.removeObject(forKey: name as NSString)
-        try? FileManager.default.removeItem(at: file(name))
+        vault.remove(name)
     }
 
     /// Removes pictures nobody uses any more.
-    func sweep(keeping names: Set<String>) {
-        for name in (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? [] where !names.contains(name) {
-            try? FileManager.default.removeItem(at: file(name))
-        }
-    }
+    func sweep(keeping names: Set<String>) { for name in vault.names where !names.contains(name) { vault.remove(name) } }
 
     static func tab(_ id: UUID) -> String { "tab-\(id.uuidString).jpg" }
     static func bookmark(_ id: UUID) -> String { "mark-\(id.uuidString).jpg" }

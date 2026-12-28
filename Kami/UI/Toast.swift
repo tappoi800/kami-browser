@@ -56,10 +56,18 @@ final class Toast {
 
     func hide() { UIView.animate(withDuration: 0.2) { self.bubble.alpha = 0 } }
 
+    /// Takes the window away with its screen.
+    func end() {
+        hiding?.cancel()
+        window?.isHidden = true
+        window = nil
+    }
+
     private func build(in scene: UIWindowScene) {
         let window = PassingWindow(windowScene: scene)
         window.windowLevel = .normal + 1
         window.backgroundColor = .clear
+        window.overrideUserInterfaceStyle = scene.windows.first?.overrideUserInterfaceStyle ?? .unspecified
         root.view.backgroundColor = .clear
         window.rootViewController = root
         window.bubble = bubble

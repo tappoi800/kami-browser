@@ -6,9 +6,10 @@ import WebKit
 /// The main screen: one page with a bar above and a bar below.
 final class BrowserViewController: UIViewController {
     private let browser: Browser
+    private let profiles: Profiles
     private let top = TopBar(), bottom = BottomBar(), toast = Toast()
-    /// Holds the web view. Its extra safe area is what the bars cover, so pages lay out between them.
-    private let stage = UIViewController()
+    /// Holds the pages. It lies between the bars, never under them.
+    private let stage = Stage()
     private let failure = UIHostingController(rootView: FailureView(message: "", retry: {}))
     private let empty = UILabel()
     private var topHeight: NSLayoutConstraint!, bottomEdge: NSLayoutConstraint!, bottomHeight: NSLayoutConstraint!
@@ -22,9 +23,13 @@ final class BrowserViewController: UIViewController {
     private var full = false
     private lazy var leaveFull = UIButton.symbol("arrow.down.right.and.arrow.up.left", label: "全画面を終わる", size: 14) { [weak self] in self?.setFull(false) }
     private var askedForWords = false
+    private var backAfter = Date.distantPast
+    private var picker: PickPanel?
+    private var work: (task: WholePage, cover: WorkCover)?
 
-    init(browser: Browser) {
+    init(browser: Browser, profiles: Profiles) {
         self.browser = browser
+        self.profiles = profiles
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -35,23 +40,21 @@ final class BrowserViewController: UIViewController {
         view.backgroundColor = Style.page
         browser.pool.delegate = self
 
-        addChild(stage)
-        view.pin(stage.view)
-        stage.view.backgroundColor = Style.page
-        stage.didMove(toParent: self)
+        stage.backgroundColor = Style.page
+        stage.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(stage)
         empty.text = "＋を押して検索"
         empty.textColor = .tertiaryLabel
-        empty.translatesAutoresizingMaskIntoConstraints = false
-        stage.view.addSubview(empty)
+        empty.textAlignment = .center
         addChild(failure)
-        failure.view.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(failure.view)
+        stage.overlays = [empty, failure.view]
         failure.didMove(toParent: self)
 
         for bar in [top, bottom] as [UIView] {
             bar.translatesAutoresizingMaskIntoConstraints = false
             view.addSubview(bar)
         }
+        paint()
         topHeight = top.heightAnchor.constraint(equalToConstant: 100)
         bottomHeight = bottom.heightAnchor.constraint(equalToConstant: 84)
         bottomEdge = bottom.topAnchor.constraint(equalTo: view.bottomAnchor)
@@ -60,9 +63,8 @@ final class BrowserViewController: UIViewController {
             top.leadingAnchor.constraint(equalTo: view.leadingAnchor), top.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             bottom.leadingAnchor.constraint(equalTo: view.leadingAnchor), bottom.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             topHeight, bottomHeight, bottomEdge,
-            empty.centerXAnchor.constraint(equalTo: stage.view.centerXAnchor), empty.centerYAnchor.constraint(equalTo: stage.view.centerYAnchor),
-            failure.view.topAnchor.constraint(equalTo: top.bottomAnchor), failure.view.bottomAnchor.constraint(equalTo: bottom.topAnchor),
-            failure.view.leadingAnchor.constraint(equalTo: view.leadingAnchor), failure.view.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            stage.topAnchor.constraint(equalTo: top.bottomAnchor), stage.bottomAnchor.constraint(equalTo: bottom.topAnchor),
+            stage.leadingAnchor.constraint(equalTo: view.leadingAnchor), stage.trailingAnchor.constraint(equalTo: view.trailingAnchor),
         ])
         leaveFull.backgroundColor = Style.bar.withAlphaComponent(0.85)
         leaveFull.layer.cornerRadius = 19
@@ -75,6 +77,7 @@ final class BrowserViewController: UIViewController {
             leaveFull.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -6),
         ])
         bottom.addGestureRecognizer(UIPanGestureRecognizer(target: self, action: #selector(strokeBar)))
+        leaveFull.addGestureRecognizer(UIPanGestureRecognizer(target: self, action: #selector(strokeLeaveFull)))
         connect()
 
         let edge = UIScreenEdgePanGestureRecognizer(target: self, action: #selector(edgeBack))
@@ -85,11 +88,30 @@ final class BrowserViewController: UIViewController {
         toast.bottomInset = { [weak self] in
             guard let self else { return 0 }
             let safe = view.safeAreaInsets.bottom
-            return presentedViewController != nil || slim || full ? max(safe, 8) : safe + BottomBar.height
+            return presentedViewController != nil || slim || full ? max(safe, 8) : BottomBar.height(over: safe)
         }
         browser.shown.sink { [weak self] in self?.showCurrent() }.store(in: &bag)
         browser.notices.sink { [weak self] in self?.toast.show($0, in: self?.view.window?.windowScene) }.store(in: &bag)
         browser.objectWillChange.receive(on: RunLoop.main).sink { [weak self] in self?.refreshBars() }.store(in: &bag)
+        profiles.objectWillChange.receive(on: RunLoop.main).sink { [weak self] in self?.paint() }.store(in: &bag)
+    }
+
+    /// The bars in the colour of the profile.
+    private func paint() {
+        let colour = profiles.current.tone.bar
+        top.backgroundColor = colour
+        bottom.backgroundColor = colour
+    }
+
+    /// Another profile takes the screen.
+    func leave() {
+        picker?.removeFromSuperview()
+        work?.task.stop()
+        scrolling = nil
+        bag = []
+        if browser.pool.delegate === self { browser.pool.delegate = nil }
+        stage.show([nil], active: 0)
+        toast.end()
     }
 
     override func viewDidAppear(_ animated: Bool) {
@@ -110,10 +132,8 @@ final class BrowserViewController: UIViewController {
     private func placeBars() {
         let safe = view.safeAreaInsets
         topHeight.constant = full ? 0 : safe.top + (slim ? TopBar.slimHeight : TopBar.height)
-        bottomHeight.constant = safe.bottom + BottomBar.height
+        bottomHeight.constant = BottomBar.height(over: safe.bottom)
         bottomEdge.constant = slim || full ? 0 : -bottomHeight.constant
-        stage.additionalSafeAreaInsets = UIEdgeInsets(top: full ? 0 : slim ? TopBar.slimHeight : TopBar.height, left: 0,
-                                                      bottom: slim || full ? 0 : BottomBar.height, right: 0)
     }
 
     override var prefersStatusBarHidden: Bool { full }
@@ -122,6 +142,8 @@ final class BrowserViewController: UIViewController {
     private func setFull(_ value: Bool) {
         guard full != value else { return }
         full = value
+        // "Back" comes up where this button was: a second press must not reach it.
+        if !value { backAfter = Date().addingTimeInterval(0.6) }
         quietUntil = Date().addingTimeInterval(0.4)
         slim = false
         top.setSlim(false)
@@ -147,8 +169,15 @@ final class BrowserViewController: UIViewController {
         }
     }
 
+    /// Full screen has no bar to stroke: the button takes its place.
+    @objc private func strokeLeaveFull(_ pan: UIPanGestureRecognizer) {
+        guard pan.state == .ended else { return }
+        let x = pan.translation(in: view).x
+        if abs(x) > 40 { browser.selectNeighbour(x < 0 ? 1 : -1) }
+    }
+
     private func setSlim(_ value: Bool) {
-        guard !full, slim != value else { return }
+        guard !full, slim != value, !value || (picker == nil && work == nil) else { return }
         slim = value
         quietUntil = Date().addingTimeInterval(0.3)
         placeBars()
@@ -198,12 +227,22 @@ final class BrowserViewController: UIViewController {
         top.onShare = { [weak self] in self?.share() }
         top.onMenu = { [weak self] in self?.showPageMenu() }
         top.onExpand = { [weak self] in self?.setSlim(false) }
-        bottom.onBack = { [weak self] in self?.browser.goBack() }
+        bottom.onBack = { [weak self] in
+            guard let self, Date() > backAfter else { return }
+            browser.goBack()
+        }
         bottom.onMenu = { [weak self] in self?.showMenu() }
         bottom.onTabs = { [weak self] in self?.showTabs() }
         bottom.onBookmarks = { [weak self] in self?.showBookmarks() }
         bottom.onNew = { [weak self] in self?.showSearch(.newTab) }
         bottom.onNewInGroup = { [weak self] in self?.showSearch(.inGroup) }
+        bottom.profiles = { [weak self] in self?.profileItems() ?? [] }
+        stage.onFocus = { [weak self] side in
+            guard let self, let id = browser.split?.both[safe: side] else { return }
+            browser.focus(id)
+        }
+        stage.onEnd = { [weak self] side in self?.browser.endSplit(keeping: self?.browser.split?.both[safe: side]) }
+        stage.onSwap = { [weak self] in self?.browser.swapSides() }
         let press = UILongPressGestureRecognizer(target: self, action: #selector(showBackList))
         bottom.back.addGestureRecognizer(press)
     }
@@ -212,28 +251,23 @@ final class BrowserViewController: UIViewController {
 
     private func showCurrent() {
         let page = browser.page
-        if page !== shownPage || page?.webView.superview !== stage.view {
-            if let old = shownPage, old.webView.superview === stage.view {
-                browser.takePicture(of: old)
-                old.webView.removeFromSuperview()
-            }
-            shownPage = page
-            if let page {
-                stage.view.insertSubview(page.webView, at: 0)
-                page.webView.translatesAutoresizingMaskIntoConstraints = false
-                NSLayoutConstraint.activate([
-                    page.webView.topAnchor.constraint(equalTo: stage.view.topAnchor),
-                    page.webView.bottomAnchor.constraint(equalTo: stage.view.bottomAnchor),
-                    page.webView.leadingAnchor.constraint(equalTo: stage.view.leadingAnchor),
-                    page.webView.trailingAnchor.constraint(equalTo: stage.view.trailingAnchor),
-                ])
-                stage.view.bringSubviewToFront(page.webView)
-                addRefresh(to: page)
-                page.webView.pageZoom = CGFloat(browser.settings.zoom) / 100
-            }
+        let ids = browser.split?.both ?? [browser.session.currentID]
+        let pages = ids.map { id in id == browser.session.currentID ? page : browser.session.tab(id).flatMap { $0.url == nil ? nil : browser.pool.page(for: $0) } }
+        if page !== shownPage {
+            endPicking()
+            if let old = shownPage { browser.takePicture(of: old) }
+        }
+        let same = page === shownPage && page?.webView.window != nil
+        shownPage = page
+        for page in pages.compactMap({ $0 }) {
+            addRefresh(to: page)
+            page.webView.pageZoom = CGFloat(browser.settings.zoom) / 100
+        }
+        stage.show(pages.map { $0?.webView }, active: ids.firstIndex(of: browser.session.currentID) ?? 0)
+        if !same {
             followScroll(of: page)
             setSlim(false)
-            browser.pool.trim(keeping: browser.session.currentID)
+            browser.trim()
         }
         refreshBars()
     }
@@ -274,7 +308,8 @@ final class BrowserViewController: UIViewController {
     // MARK: Screens. All of them are sheets: pulling down past their top closes them.
 
     private func present<Content: View>(_ content: Content, detents: [UISheetPresentationController.Detent] = [.large()]) {
-        let host = UIHostingController(rootView: content.environmentObject(browser))
+        let host = UIHostingController(rootView: content.environmentObject(browser).environmentObject(profiles))
+        host.view.backgroundColor = Style.ground
         presentSheet(host, detents: detents)
     }
 
@@ -299,9 +334,37 @@ final class BrowserViewController: UIViewController {
     }
 
     private func showBookmarks() { present(BookmarksView()) }
-    private func showSearch(_ mode: SearchView.Mode) { present(SearchView(mode: mode)) }
 
-    private func showMenu() { present(MainMenu(), detents: [.medium(), .large()]) }
+    /// The search takes the whole screen, at once and without sliding in.
+    private func showSearch(_ mode: SearchView.Mode) {
+        setFull(false)
+        setSlim(false)
+        toast.hide()
+        let leave = { [weak self] in self?.dismiss(animated: false) ?? () }
+        let host = UIHostingController(rootView: SearchView(mode: mode, leave: leave).environmentObject(browser))
+        host.view.backgroundColor = Style.page
+        host.modalPresentationStyle = .fullScreen
+        let show = { self.present(host, animated: false) }
+        if presentedViewController != nil { dismiss(animated: false, completion: show) } else { show() }
+    }
+
+    private func showMenu() { present(MainMenu(enter: { [weak self] in self?.enter($0) }), detents: [.medium(), .large()]) }
+
+    func showRestore() { present(NavigationStack { RestoreView() }) }
+
+    // MARK: Profiles
+
+    private func profileItems() -> [UIMenuElement] {
+        profiles.list.map { profile in
+            UIAction(title: profile.name, image: UIImage(systemName: profiles.isOpen(profile.id) ? "person.crop.circle" : "lock.fill"),
+                     state: profile.id == profiles.currentID ? .on : .off) { [weak self] _ in self?.enter(profile.id) }
+        }
+    }
+
+    private func enter(_ id: String) {
+        guard !profiles.enter(id), let profile = profiles.profile(id) else { return }
+        CentreDialog.show(UnlockView(profile: profile).environmentObject(profiles), browser: browser)
+    }
 
     private func showStopped() {
         guard let page = shownPage else { return }
@@ -338,10 +401,19 @@ final class BrowserViewController: UIViewController {
             page.wantsDesktop.toggle()
             page.webView.reload()
         }
+        actions.translate = { [weak self] in
+            guard let self else { return }
+            if page.isTranslated { return PageTranslation.undo(page) }
+            PageTranslation.start(page, in: self) { [weak self] in self?.browser.notices.send(.init(text: $0)) }
+        }
+        actions.hide = { [weak self] in self?.startPicking(on: page) }
+        actions.shoot = { [weak self] in self?.photograph(page) }
+        actions.keep = { [weak self] in self?.keepPages(group: false) }
+        actions.keepGroup = { [weak self] in self?.keepPages(group: true) }
         actions.zoom = { page.webView.pageZoom = CGFloat($0) / 100 }
         actions.stopped = { [weak self] in self?.showStopped() }
         present(PageMenu(title: page.webView.title ?? "", canGoForward: page.webView.canGoForward,
-                         stopped: page.stopped.count, actions: actions), detents: [.medium(), .large()])
+                         stopped: page.stopped.count, isTranslated: page.isTranslated, url: page.webView.url, actions: actions), detents: [.medium(), .large()])
     }
 
     private func bookmarkPage() {
@@ -358,10 +430,138 @@ final class BrowserViewController: UIViewController {
     }
 
     private func share() {
-        guard let url = shownPage?.webView.url else { return }
-        let sheet = UIActivityViewController(activityItems: [url], applicationActivities: nil)
+        if let url = shownPage?.webView.url { share([url]) }
+    }
+
+    private func share(_ items: [Any]) {
+        let sheet = UIActivityViewController(activityItems: items, applicationActivities: nil)
         sheet.popoverPresentationController?.sourceView = top.anchorForShare
         present(sheet, animated: true)
+    }
+}
+
+// MARK: - Taking parts away, whole-page pictures, saved pages
+
+extension BrowserViewController {
+    private func startPicking(on page: WebTab) {
+        endPicking()
+        setSlim(false)
+        page.webView.evaluateJavaScript(PageScript.pick, in: nil, in: .kami) { _ in }
+        func ask(_ code: String, _ then: @escaping (Any?) -> Void = { _ in }) {
+            page.webView.evaluateJavaScript("globalThis.__kamiPick ? globalThis.__kamiPick.\(code) : null", in: nil, in: .kami) { result in
+                MainActor.assumeIsolated { then(try? result.get()) }
+            }
+        }
+        let panel = PickPanel()
+        panel.onWider = { ask("wider()") }
+        panel.onNarrower = { ask("narrower()") }
+        panel.onCancel = { [weak self] in self?.endPicking() }
+        panel.onRemove = { [weak self] in
+            ask("chosen()") { found in
+                guard let self else { return }
+                guard let found = found as? [String: String], let selector = found["selector"] else {
+                    return self.browser.notices.send(.init(text: "先に、消したいところを押してください"))
+                }
+                self.endPicking()
+                self.browser.hide(selector, words: found["words"] ?? "", on: page)
+            }
+        }
+        panel.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(panel)
+        NSLayoutConstraint.activate([
+            panel.leadingAnchor.constraint(equalTo: view.leadingAnchor), panel.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            panel.bottomAnchor.constraint(equalTo: view.bottomAnchor), panel.topAnchor.constraint(equalTo: bottom.topAnchor, constant: -44),
+        ])
+        picker = panel
+    }
+
+    private func endPicking() {
+        guard let picker else { return }
+        picker.removeFromSuperview()
+        self.picker = nil
+        shownPage?.webView.evaluateJavaScript("globalThis.__kamiPick && globalThis.__kamiPick.stop()", in: nil, in: .kami) { _ in }
+    }
+
+    /// Covers the screen while a page is worked on, and gives the way out.
+    private func begin(_ title: String, on page: WebTab) -> WholePage {
+        setSlim(false)
+        let job = WholePage(page), cover = WorkCover(title: title)
+        cover.onStop = { [weak job] in job?.stop() }
+        job.progress = { [weak cover] in cover?.show($0) }
+        work?.cover.removeFromSuperview()
+        view.pin(cover)
+        work = (job, cover)
+        return job
+    }
+
+    private func endWork() {
+        work?.cover.removeFromSuperview()
+        work = nil
+    }
+
+    private func photograph(_ page: WebTab) {
+        guard work == nil, let url = page.webView.url else { return }
+        let job = begin("ページ全体を撮っています", on: page), id = UUID(), title = page.webView.title ?? ""
+        let shelf = browser.shots, browser = browser
+        Task {
+            defer { endWork() }
+            try? await Task.sleep(nanoseconds: 350_000_000)
+            do {
+                let name = WholeShot(id: id, url: url, title: title, parts: 0)
+                let made = try await job.photograph { part, data in try shelf.vault.write(data, as: name.name(part)) }
+                try shelf.add(WholeShot(id: id, url: url, title: title, parts: made.parts))
+                browser.notices.send(.init(text: made.cut ? "長いページなので、途中までを保存しました" : "アプリの中に保存しました", action: "見る") { [weak self] in
+                    self?.present(NavigationStack { ShotsView() })
+                })
+            } catch {
+                for file in shelf.vault.names where file.hasPrefix(id.uuidString) { shelf.vault.remove(file) }
+                browser.notices.send(.init(text: error is WholePage.Trouble ? error.localizedDescription : "撮れませんでした"))
+            }
+        }
+    }
+
+    private func keepPages(group: Bool) {
+        guard work == nil, let shown = shownPage else { return }
+        let browser = browser, shelf = browser.kept
+        let home = browser.session.currentGroup
+        let tabs = group ? home.tabs.filter { ["http", "https"].contains($0.url?.scheme ?? "") } : [browser.session.current]
+        let set = group ? UUID() : nil, setName = group ? home.displayName : nil
+        var job = begin("保存しています", on: shown)
+        Task {
+            defer {
+                endWork()
+                showCurrent()
+            }
+            try? await Task.sleep(nanoseconds: 350_000_000)
+            var made = 0, stopped = false
+            for (i, tab) in tabs.enumerated() {
+                let page = browser.pool.page(for: tab)
+                page.isBusy = true
+                defer { page.isBusy = false }
+                if page !== shown {
+                    job = begin("保存しています（\(i + 1)/\(tabs.count)）", on: page)
+                    // Pages only lay out and load fully on a screen: this one lies under the cover for a moment.
+                    stage.show([page.webView], active: 0)
+                }
+                guard await WholePage.ready(page), let url = page.webView.url else { continue }
+                do {
+                    let data = try await job.archive()
+                    let item = KeptPage(url: url, title: page.webView.title ?? tab.displayTitle, set: set, setName: setName)
+                    try shelf.vault.write(data, as: item.page)
+                    if let picture = await browser.look(of: page)?.jpegData(compressionQuality: 0.75) { try? shelf.vault.write(picture, as: item.picture) }
+                    try shelf.add(item)
+                    made += 1
+                } catch WholePage.Trouble.stopped {
+                    stopped = true
+                    break
+                } catch { continue }
+            }
+            let text = made == tabs.count ? (group ? "グループの\(made)ページを保存しました" : "ページを保存しました")
+                : stopped ? "やめました（\(made)ページは保存済み）" : "\(tabs.count)ページのうち\(made)ページを保存しました"
+            browser.notices.send(.init(text: text, action: made > 0 ? "見る" : nil) { [weak self] in
+                self?.present(NavigationStack { KeptView(leave: { self?.dismiss(animated: true) }) })
+            })
+        }
     }
 }
 
@@ -403,6 +603,7 @@ extension BrowserViewController: WebTabDelegate {
         return [
             item("新規タブで開く", "plus.square.on.square") { [weak self] in self?.browser.openBehind(url, from: tab.id) },
             item("開いてすぐ移動", "arrow.right") { [weak self] in self?.browser.openAndGo(url, from: tab.id) },
+            item("もう1つの画面で開く", "rectangle.split.1x2") { [weak self] in self?.browser.openBeside(url, from: tab.id) },
             item("ブックマークに追加", "bookmark") { [weak self] in
                 guard let self else { return }
                 let id = browser.bookmark(url: url, title: "", page: nil)
@@ -421,12 +622,20 @@ extension BrowserViewController: WebTabDelegate {
         ]
     }
 
+    func webTab(_ tab: WebTab, searches words: String) { browser.search(selected: words, from: tab.id) }
+
     func webTab(_ tab: WebTab, saved file: URL) {
+        if browser.isLocked {
+            // Into the profile; what is opened from here is a passing copy.
+            guard let kept = browser.takeDownload(file) else { return browser.notices.send(.init(text: "保存できませんでした")) }
+            browser.notices.send(.init(text: "「\(kept.name)」を保存しました", action: "開く") { [weak self] in
+                guard let self, let copy = browser.openCopy(browser.downloads.vault.read(kept.file), name: kept.name) else { return }
+                share([copy])
+            })
+            return
+        }
         browser.notices.send(.init(text: "「\(file.lastPathComponent)」を保存しました", action: "開く") { [weak self] in
-            guard let self else { return }
-            let sheet = UIActivityViewController(activityItems: [file], applicationActivities: nil)
-            sheet.popoverPresentationController?.sourceView = top.anchorForShare
-            present(sheet, animated: true)
+            self?.share([file])
         })
     }
 

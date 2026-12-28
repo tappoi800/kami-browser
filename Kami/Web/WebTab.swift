@@ -12,13 +12,27 @@ protocol WebTabDelegate: AnyObject {
     func webTab(_ tab: WebTab, saved file: URL)
     func webTab(_ tab: WebTab, shows alert: UIViewController) -> Bool
     func webTabFinished(_ tab: WebTab)
+    /// The person chose words on the page and wants to search for them.
+    func webTab(_ tab: WebTab, searches words: String)
+}
+
+/// Adds the browser's own search to the menu of chosen text.
+final class PageView: WKWebView {
+    var onSearch = {}
+
+    override func buildMenu(with builder: UIMenuBuilder) {
+        super.buildMenu(with: builder)
+        guard builder.system == .context else { return }
+        let search = UIAction(title: "タブで検索", image: UIImage(systemName: "magnifyingglass")) { [weak self] _ in self?.onSearch() }
+        builder.insertSibling(UIMenu(options: .displayInline, children: [search]), afterMenu: .standardEdit)
+    }
 }
 
 /// The live page of one tab.
 @MainActor
 final class WebTab: NSObject {
     let id: UUID
-    let webView: WKWebView
+    let webView: PageView
     weak var delegate: WebTabDelegate?
 
     var strongBlock = false
@@ -29,6 +43,11 @@ final class WebTab: NSObject {
     private(set) var failure: String?
     private(set) var failedURL: URL?
     var lastShown = Date()
+    /// Being saved or photographed: must not go to sleep.
+    var isBusy = false
+    var downloadFolder = Browser.openDownloads
+    /// The page shows its translation.
+    var isTranslated = false
 
     fileprivate var tap: Tap?
     private var watching: [NSKeyValueObservation] = []
@@ -40,7 +59,7 @@ final class WebTab: NSObject {
 
     init(id: UUID, configuration: WKWebViewConfiguration) {
         self.id = id
-        webView = WKWebView(frame: CGRect(x: 0, y: 0, width: 390, height: 700), configuration: configuration)
+        webView = PageView(frame: CGRect(x: 0, y: 0, width: 390, height: 700), configuration: configuration)
         super.init()
         webView.navigationDelegate = self
         webView.uiDelegate = self
@@ -50,6 +69,15 @@ final class WebTab: NSObject {
         webView.scrollView.keyboardDismissMode = .interactive
         webView.accessibilityIdentifier = "page"
         TapRouter.shared.add(self)
+        webView.onSearch = { [weak self] in
+            guard let self else { return }
+            webView.evaluateJavaScript(PageScript.selection, in: nil, in: .kami) { [weak self] result in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    self.delegate?.webTab(self, searches: (try? result.get()) as? String ?? "")
+                }
+            }
+        }
         #if DEBUG
         webView.isInspectable = true
         #endif
@@ -183,6 +211,7 @@ extension WebTab: WKNavigationDelegate {
         onTheWay = false
         pageShownAt = Date()
         stopped = []
+        isTranslated = false
         tap = nil
         changed()
     }
@@ -314,16 +343,7 @@ extension WebTab: WKUIDelegate {
 extension WebTab: WKDownloadDelegate {
     func download(_ download: WKDownload, decideDestinationUsing response: URLResponse, suggestedFilename: String,
                   completionHandler: @escaping @MainActor (URL?) -> Void) {
-        let folder = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("ダウンロード", isDirectory: true)
-        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let name = (suggestedFilename as NSString).lastPathComponent as NSString
-        var file = folder.appendingPathComponent(name as String), n = 2
-        while FileManager.default.fileExists(atPath: file.path) {
-            let ext = name.pathExtension
-            file = folder.appendingPathComponent("\(name.deletingPathExtension) \(n)" + (ext.isEmpty ? "" : ".\(ext)"))
-            n += 1
-        }
+        let file = Browser.freeFile(suggestedFilename, in: downloadFolder)
         downloads[ObjectIdentifier(download)] = file
         completionHandler(file)
     }

@@ -4,11 +4,15 @@ import SwiftUI
 struct SearchView: View {
     enum Mode { case newTab, inGroup, here }
     var mode: Mode
+    var leave: () -> Void
 
     @EnvironmentObject private var browser: Browser
-    @Environment(\.dismiss) private var dismiss
     @State private var text = ""
+    /// Only for this search: the usual one is chosen in the settings.
+    @State private var chosen: SearchEngine?
     @FocusState private var focused: Bool
+
+    private var engine: SearchEngine { chosen ?? browser.settings.engine }
 
     private var title: String {
         switch mode {
@@ -23,9 +27,9 @@ struct SearchView: View {
             HStack {
                 Text(title).font(.title3.bold())
                 Spacer()
-                Button("やめる") { dismiss() }
+                Button("やめる", action: leave)
             }
-            .padding(.horizontal, 18).padding(.top, 22).padding(.bottom, 8)
+            .padding(.horizontal, 18).padding(.top, 12).padding(.bottom, 8)
             HStack {
                 Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
                 TextField("検索、またはURLを入力", text: $text)
@@ -42,9 +46,9 @@ struct SearchView: View {
             .padding(.horizontal, 14)
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack {
-                    ForEach(SearchEngine.allCases) { engine in
-                        let on = browser.settings.engine == engine
-                        Button(engine.name) { browser.settings.engine = engine }
+                    ForEach(SearchEngine.allCases) { one in
+                        let on = engine == one
+                        Button(one.name) { chosen = one }
                             .font(.subheadline.weight(.semibold)).padding(.horizontal, 14).frame(height: 36)
                             .foregroundStyle(on ? Color.page : .primary)
                             .background(on ? Color.primary : Color.bar, in: Capsule())
@@ -103,8 +107,8 @@ struct SearchView: View {
     }
 
     private func go(_ typed: String) {
-        guard let url = Address.url(from: typed, engine: browser.settings.engine) else { return }
+        guard let url = Address.url(from: typed, engine: engine) else { return }
         if mode == .here, let page = browser.page { page.load(url) } else { browser.open(url, inGroup: mode == .inGroup) }
-        dismiss()
+        leave()
     }
 }

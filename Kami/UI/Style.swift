@@ -6,13 +6,62 @@ enum Style {
     static let bar = UIColor(named: "Bar") ?? .secondarySystemBackground
     static let page = UIColor(named: "Page") ?? .systemBackground
     static let ink = UIColor.label
+    static let card = UIColor(named: "Card") ?? .systemBackground
+    /// Behind the cards of a list.
+    static let ground = UIColor { $0.userInterfaceStyle == .dark ? UIColor(hex: 0x16171A) : UIColor(hex: 0xF3F3F1) }
     static let line = UIColor.separator
+}
+
+/// The colour of a profile's bars: which one is open shows at a glance.
+enum Tone: String, Codable, CaseIterable, Identifiable {
+    case plain, blue, green, violet, amber, rose
+    var id: String { rawValue }
+
+    var name: String {
+        switch self {
+        case .plain: return "標準"
+        case .blue: return "青"
+        case .green: return "緑"
+        case .violet: return "紫"
+        case .amber: return "黄"
+        case .rose: return "桃"
+        }
+    }
+
+    private var colours: (light: Int, dark: Int) {
+        switch self {
+        case .plain: return (0xF3F3F1, 0x222428)
+        case .blue: return (0xD6E6F8, 0x1B2C42)
+        case .green: return (0xD8EEDD, 0x1A3324)
+        case .violet: return (0xE5DDF7, 0x2D2444)
+        case .amber: return (0xF8EAC6, 0x3A2F14)
+        case .rose: return (0xF9DDE5, 0x421F2B)
+        }
+    }
+
+    var bar: UIColor {
+        guard self != .plain else { return Style.bar }
+        let colours = colours
+        return UIColor { $0.userInterfaceStyle == .dark ? UIColor(hex: colours.dark) : UIColor(hex: colours.light) }
+    }
+}
+
+extension UIColor {
+    convenience init(hex: Int) {
+        self.init(red: CGFloat(hex >> 16 & 255) / 255, green: CGFloat(hex >> 8 & 255) / 255, blue: CGFloat(hex & 255) / 255, alpha: 1)
+    }
+}
+
+extension View {
+    /// Lists on a ground of their own. Without it iOS shows sheets of half height as grey glass.
+    func solidGround() -> some View { scrollContentBackground(.hidden).background(Color(uiColor: Style.ground).ignoresSafeArea()) }
 }
 
 extension Color {
     static let accent = Color(uiColor: Style.accent)
     static let bar = Color(uiColor: Style.bar)
     static let page = Color(uiColor: Style.page)
+    static let card = Color(uiColor: Style.card)
 }
 
 extension UIButton {

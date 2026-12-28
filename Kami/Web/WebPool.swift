@@ -9,14 +9,33 @@ final class WebPool {
 
     weak var delegate: WebTabDelegate? { didSet { live.values.forEach { $0.delegate = delegate } } }
     private var live: [UUID: WebTab] = [:]
-    private let folder: URL
-
+    private let vault: Vault
     private let sites: WKWebsiteDataStore
+    private let downloads: URL
+    /// Parts taken away and own scripts, for every page.
+    var rules = SiteRules() { didSet { if rules != oldValue { live.values.forEach(refreshScripts) } } }
 
-    init(folder: URL, sites: WKWebsiteDataStore) {
-        self.folder = folder
+    init(vault: Vault, sites: WKWebsiteDataStore, downloads: URL) {
+        self.vault = vault
         self.sites = sites
-        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        self.downloads = downloads
+    }
+
+    private func addScripts(to controller: WKUserContentController) {
+        controller.addUserScript(WKUserScript(source: PageScript.tapWatch, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .kami))
+        controller.addUserScript(WKUserScript(source: PageScript.hide(rules.selectors), injectionTime: .atDocumentStart,
+                                              forMainFrameOnly: false, in: .kami))
+        for script in rules.scripts where script.on && !script.site.isEmpty {
+            controller.addUserScript(WKUserScript(source: PageScript.own(script), injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: .page))
+        }
+    }
+
+    private func refreshScripts(_ page: WebTab) {
+        let controller = page.webView.configuration.userContentController
+        controller.removeAllUserScripts()
+        addScripts(to: controller)
+        // Parts go and come back at once; own scripts start with the next page.
+        page.webView.evaluateJavaScript(PageScript.hide(rules.selectors), in: nil, in: .kami) { _ in }
     }
 
     private func configuration() -> WKWebViewConfiguration {
@@ -30,8 +49,7 @@ final class WebPool {
         configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
         configuration.preferences.isElementFullscreenEnabled = true
         let scripts = configuration.userContentController
-        scripts.addUserScript(WKUserScript(source: PageScript.tapWatch, injectionTime: .atDocumentStart,
-                                           forMainFrameOnly: false, in: .kami))
+        addScripts(to: scripts)
         scripts.add(TapRouter.shared, contentWorld: .kami, name: PageScript.handler)
         return configuration
     }
@@ -43,11 +61,11 @@ final class WebPool {
         if let page = live[tab.id] { page.lastShown = Date(); return page }
         let page = WebTab(id: tab.id, configuration: configuration())
         page.delegate = delegate
+        page.downloadFolder = downloads
         page.strongBlock = tab.strongBlock
         page.allowsApps = tab.allowsApps
         live[tab.id] = page
-        let file = stateFile(tab.id)
-        if tab.url != nil, let state = try? Data(contentsOf: file) {
+        if tab.url != nil, let state = vault.read(stateFile(tab.id)) {
             page.webView.interactionState = state
             // An old or foreign state restores nothing: load the address instead.
             if page.webView.backForwardList.currentItem == nil, let url = tab.url { page.load(url) }
@@ -59,11 +77,12 @@ final class WebPool {
 
     func adopt(_ page: WebTab) {
         page.delegate = delegate
+        page.downloadFolder = downloads
         live[page.id] = page
     }
 
-    func trim(keeping id: UUID) {
-        let spare = live.values.filter { $0.id != id }.sorted { $0.lastShown > $1.lastShown }
+    func trim(keeping ids: Set<UUID>) {
+        let spare = live.values.filter { !ids.contains($0.id) && !$0.isBusy }.sorted { $0.lastShown > $1.lastShown }
         for page in spare.dropFirst(Self.limit) {
             saveState(page)
             page.webView.removeFromSuperview()
@@ -75,7 +94,25 @@ final class WebPool {
 
     private func saveState(_ page: WebTab) {
         guard page.webView.url != nil, let state = page.webView.interactionState as? Data else { return }
-        try? state.write(to: stateFile(page.id), options: .atomic)
+        try? vault.write(state, as: stateFile(page.id))
+    }
+
+    /// Ends every live page. Their tabs stay.
+    func closeAll() {
+        for page in live.values {
+            page.delegate = nil
+            page.webView.stopLoading()
+            page.webView.pauseAllMediaPlayback(completionHandler: nil)
+            page.webView.removeFromSuperview()
+        }
+        live = [:]
+    }
+
+    func isPlaying() async -> Bool {
+        for page in live.values {
+            if await page.webView.requestMediaPlaybackState() == .playing { return true }
+        }
+        return false
     }
 
     func forget(_ id: UUID) {
@@ -84,16 +121,14 @@ final class WebPool {
             page.webView.stopLoading()
             page.webView.removeFromSuperview()
         }
-        try? FileManager.default.removeItem(at: stateFile(id))
+        vault.remove(stateFile(id))
     }
 
     /// Removes what closed tabs left behind.
     func sweep(keeping ids: Set<UUID>) {
-        let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
-        for file in files where UUID(uuidString: file.deletingPathExtension().lastPathComponent).map({ !ids.contains($0) }) ?? true {
-            try? FileManager.default.removeItem(at: file)
-        }
+        let used = Set(ids.map(stateFile))
+        for name in vault.names where !used.contains(name) { vault.remove(name) }
     }
 
-    private func stateFile(_ id: UUID) -> URL { folder.appendingPathComponent(id.uuidString + ".state") }
+    private func stateFile(_ id: UUID) -> String { id.uuidString + ".state" }
 }

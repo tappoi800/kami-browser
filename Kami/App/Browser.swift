@@ -11,17 +11,34 @@ struct Settings: Codable, Equatable {
     var zoom = 100
 }
 
-/// Everything one profile holds: tabs, bookmarks, history, settings. Saved as files in its own folder,
-/// on this device only. What sites keep is in the profile's own store.
+/// Everything one profile holds: tabs, bookmarks, history, settings, what was kept. Saved as files in its
+/// own folder. What sites keep is in the profile's own store.
 @MainActor
 final class Browser: ObservableObject {
     @Published private(set) var session: TabSession
     @Published private(set) var library: BookmarkLibrary
     @Published private(set) var history: History
+    @Published private(set) var rules: SiteRules
     @Published var settings: Settings { didSet { save("settings.json", settings) } }
+    /// Two pages at once. The current tab is always one of them.
+    @Published private(set) var split: Split?
+
+    struct Split: Equatable {
+        var first: UUID
+        var second: UUID
+        var both: [UUID] { [first, second] }
+        func other(_ id: UUID) -> UUID { id == first ? second : first }
+    }
 
     let pool: WebPool
     let pictures: Pictures
+    let shots: Shelf<WholeShot>
+    let kept: Shelf<KeptPage>
+    let downloads: Shelf<KeptFile>
+    /// Opens only with a password: nothing of it may lie open outside its folder.
+    let isLocked: Bool
+    /// Called after something was written.
+    var onSave = {}
     /// Tells the screen to show the current tab again.
     let shown = PassthroughSubject<Void, Never>()
     let notices = PassthroughSubject<Notice, Never>()
@@ -32,52 +49,88 @@ final class Browser: ObservableObject {
         var run: (() -> Void)?
     }
 
-    private let folder: URL
+    let vault: Vault
     private let sites: WKWebsiteDataStore
     private var pending: [String: DispatchWorkItem] = [:]
     private var writes: [String: () -> Void] = [:]
 
-    init(folder: URL, sites: WKWebsiteDataStore) {
-        self.folder = folder
+    init(vault: Vault, sites: WKWebsiteDataStore, isLocked: Bool = false) {
+        self.vault = vault
         self.sites = sites
-        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        session = Self.load("session.json", in: folder) ?? TabSession()
-        library = Self.load("bookmarks.json", in: folder) ?? BookmarkLibrary()
-        history = Self.load("history.json", in: folder) ?? History()
-        settings = Self.load("settings.json", in: folder) ?? Settings()
-        pool = WebPool(folder: folder.appendingPathComponent("pages", isDirectory: true), sites: sites)
-        pictures = Pictures(folder: folder.appendingPathComponent("pictures", isDirectory: true))
+        self.isLocked = isLocked
+        session = Self.load("session.json", in: vault) ?? TabSession()
+        library = Self.load("bookmarks.json", in: vault) ?? BookmarkLibrary()
+        history = Self.load("history.json", in: vault) ?? History()
+        settings = Self.load("settings.json", in: vault) ?? Settings()
+        rules = Self.load("rules.json", in: vault) ?? SiteRules()
+        pool = WebPool(vault: vault.inside("pages"), sites: sites, downloads: isLocked ? Self.passingFolder : Self.openDownloads)
+        pictures = Pictures(vault: vault.inside("pictures"))
+        shots = Shelf(vault.inside("shots"))
+        kept = Shelf(vault.inside("kept"))
+        downloads = Shelf(vault.inside("downloads"))
+        pool.rules = rules
         sweep()
     }
+
+    /// Where the everyday profile's downloads go: the Files app shows them.
+    nonisolated static var openDownloads: URL {
+        FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("ダウンロード", isDirectory: true)
+    }
+
+    /// Files of a locked profile pass through here on their way in or out.
+    nonisolated static var passingFolder: URL { FileManager.default.temporaryDirectory.appendingPathComponent("passing", isDirectory: true) }
+
+    /// A name in the folder that no file has yet.
+    nonisolated static func freeFile(_ name: String, in folder: URL) -> URL {
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let name = (name as NSString).lastPathComponent as NSString
+        var file = folder.appendingPathComponent(name as String), n = 2
+        while FileManager.default.fileExists(atPath: file.path) {
+            let ext = name.pathExtension
+            file = folder.appendingPathComponent("\(name.deletingPathExtension) \(n)" + (ext.isEmpty ? "" : ".\(ext)"))
+            n += 1
+        }
+        return file
+    }
+
+    /// The profile closes: everything written, no page left alive.
+    func shutDown() {
+        saveNow()
+        pool.closeAll()
+        onSave = {}
+        if isLocked { try? FileManager.default.removeItem(at: Self.passingFolder) }
+    }
+
+    func isPlaying() async -> Bool { await pool.isPlaying() }
 
     private func sweep() {
         let tabs = Set(session.allTabs.map(\.id))
         pool.sweep(keeping: tabs)
         var names = Set(tabs.map { Pictures.tab($0) })
-        for mark in library.bookmarks { names.insert(Pictures.bookmark(mark.id)); names.insert(Pictures.icon(mark.id)) }
+        let before = vault.read(Self.replaced).flatMap { try? JSONDecoder().decode(BookmarkLibrary.self, from: $0) }
+        for mark in library.bookmarks + (before?.bookmarks ?? []) { names.insert(Pictures.bookmark(mark.id)); names.insert(Pictures.icon(mark.id)) }
         pictures.sweep(keeping: names)
     }
 
     // MARK: Files
 
-    private static func load<T: Decodable>(_ name: String, in folder: URL) -> T? {
-        let file = folder.appendingPathComponent(name)
-        guard let data = try? Data(contentsOf: file) else { return nil }
-        if let value = try? JSONDecoder().decode(T.self, from: data) { return value }
+    private static func load<T: Decodable>(_ name: String, in vault: Vault) -> T? {
+        guard vault.holds(name) else { return nil }
+        if let data = vault.read(name), let value = try? JSONDecoder().decode(T.self, from: data) { return value }
         // Unreadable: keep it beside, so that nothing is lost by starting fresh.
-        let aside = folder.appendingPathComponent("unreadable-\(Int(Date().timeIntervalSince1970))-\(name)")
-        try? FileManager.default.moveItem(at: file, to: aside)
+        try? FileManager.default.moveItem(at: vault.file(name), to: vault.file("unreadable-\(Int(Date().timeIntervalSince1970))-\(name)"))
         return nil
     }
 
     private func save<T: Encodable>(_ name: String, _ value: T) {
-        let file = folder.appendingPathComponent(name)
-        let write = { if let data = try? JSONEncoder().encode(value) { try? data.write(to: file, options: .atomic) } }
+        let vault = vault
+        let write = { if let data = try? JSONEncoder().encode(value) { try? vault.write(data, as: name) } }
         pending[name]?.cancel()
         writes[name] = write
         let item = DispatchWorkItem { [weak self] in
             write()
             self?.writes[name] = nil
+            self?.onSave()
         }
         pending[name] = item
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.6, execute: item)
@@ -98,6 +151,11 @@ final class Browser: ObservableObject {
         let after = Set(session.allTabs.map(\.id))
         for gone in before.subtracting(after) {
             pool.forget(gone)
+        }
+        if let old = split, session.tab(old.first) == nil || session.tab(old.second) == nil {
+            // One side was closed: the other fills the screen.
+            split = nil
+            if let left = old.both.first(where: { session.tab($0) != nil }) { session.select(left) }
         }
         save("session.json", session)
     }
@@ -122,6 +180,10 @@ final class Browser: ObservableObject {
     var page: WebTab? { session.current.url == nil && pool.existing(session.currentID) == nil ? nil : pool.page(for: session.current) }
 
     func select(_ id: UUID) {
+        if let now = split, !now.both.contains(id) {
+            // The side in use shows the other tab.
+            split = now.first == session.currentID ? Split(first: id, second: now.second) : Split(first: now.first, second: id)
+        }
         change { $0.select(id) }
         shown.send()
     }
@@ -132,6 +194,44 @@ final class Browser: ObservableObject {
         guard let i = tabs.firstIndex(where: { $0.id == session.currentID }), let next = tabs[safe: i + step] else { return }
         select(next.id)
         notices.send(Notice(text: next.displayTitle))
+    }
+
+    // MARK: Two pages
+
+    /// Puts a tab below the current one.
+    func openBeside(_ id: UUID) {
+        guard id != session.currentID, session.tab(id) != nil else { return }
+        split = Split(first: split?.other(session.currentID) ?? session.currentID, second: id)
+        change { $0.select(id) }
+        shown.send()
+    }
+
+    func openBeside(_ url: URL, from parent: UUID) {
+        var id: UUID?
+        change { id = $0.openFrom(parent, url) }
+        prepare(id)
+        if let id { openBeside(id) }
+    }
+
+    /// The side that was touched last is the one the bars work on.
+    func focus(_ id: UUID) {
+        guard id != session.currentID, split?.both.contains(id) == true else { return }
+        change { $0.select(id) }
+        shown.send()
+    }
+
+    func swapSides() {
+        guard let now = split else { return }
+        split = Split(first: now.second, second: now.first)
+        shown.send()
+    }
+
+    /// Back to one page. The tab of the side that goes stays open.
+    func endSplit(keeping id: UUID? = nil) {
+        guard split != nil else { return }
+        split = nil
+        if let id { change { $0.select(id) } }
+        shown.send()
     }
 
     /// The live page tells where it is now.
@@ -156,6 +256,13 @@ final class Browser: ObservableObject {
         return configuration
     }
 
+    /// What is on screen of the page now.
+    func look(of page: WebTab) async -> UIImage? {
+        await withCheckedContinuation { done in
+            page.webView.takeSnapshot(with: Self.look(at: page.webView)) { image, _ in done.resume(returning: image) }
+        }
+    }
+
     func takePicture(of page: WebTab, then done: (() -> Void)? = nil) {
         guard page.webView.window != nil, page.webView.url != nil else { done?(); return }
         let configuration = Self.look(at: page.webView)
@@ -170,10 +277,11 @@ final class Browser: ObservableObject {
 
     // MARK: Opening
 
-    /// The words or address typed in the search screen.
-    func open(typed text: String, inGroup: Bool) {
-        guard let url = Address.url(from: text, engine: settings.engine) else { return }
-        open(url, inGroup: inGroup)
+    /// Words chosen on a page: born from it, so right after it.
+    func search(selected text: String, from parent: UUID) {
+        let words = text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        guard !words.isEmpty else { return notices.send(Notice(text: "文字が選ばれていません")) }
+        openAndGo(settings.engine.url(for: String(words.prefix(300))), from: parent)
     }
 
     /// Searches, bookmarks, links from other apps: a tab at the right end, or in this group when asked.
@@ -200,7 +308,7 @@ final class Browser: ObservableObject {
         prepare(id)
         guard let id, let tab = session.tab(id) else { return }
         _ = pool.page(for: tab)
-        pool.trim(keeping: session.currentID)
+        trim()
         notices.send(Notice(text: "裏で開きました", action: "見る") { [weak self] in self?.select(id) })
     }
 
@@ -222,6 +330,8 @@ final class Browser: ObservableObject {
         pool.adopt(page)
         return page
     }
+
+    func trim() { pool.trim(keeping: Set([session.currentID] + (split?.both ?? []))) }
 
     private func prepare(_ id: UUID?) {
         guard let id, settings.strongByDefault else { return }
@@ -377,11 +487,94 @@ final class Browser: ObservableObject {
         notices.send(Notice(text: "「\(name)」に保存しました", action: "タブも閉じる") { [weak self] in self?.close(group: id) })
     }
 
-    func importBookmarks(_ data: Data) throws -> Int {
-        let other = try BookmarkLibrary.read(data)
+    func importBookmarks(_ other: BookmarkLibrary) -> Int {
         var new = 0
         changeLibrary { new = $0.merge(other) }
         return new
+    }
+
+    /// Puts other bookmarks in the place of all there are. What was here is kept for `undoReplace`.
+    func replaceBookmarks(with other: BookmarkLibrary) {
+        if let data = try? JSONEncoder().encode(library) { try? vault.write(data, as: Self.replaced) }
+        var clean = BookmarkLibrary()
+        clean.merge(other)
+        library = clean
+        save("bookmarks.json", library)
+        objectWillChange.send()
+    }
+
+    private static let replaced = "bookmarks-before.json"
+    var canUndoReplace: Bool { vault.holds(Self.replaced) }
+
+    func undoReplace() {
+        guard let data = vault.read(Self.replaced), let old = try? JSONDecoder().decode(BookmarkLibrary.self, from: data) else { return }
+        vault.remove(Self.replaced)
+        library = old
+        save("bookmarks.json", library)
+    }
+
+    /// Adds what a copy from iCloud holds. An unused profile takes over its tabs too.
+    func takeIn(_ folder: URL) {
+        let from = Vault(folder: folder)
+        let fresh = library.bookmarks.isEmpty && session.allTabs.allSatisfy { $0.url == nil }
+        if let data = from.read("bookmarks.json"), let other = try? JSONDecoder().decode(BookmarkLibrary.self, from: data) {
+            changeLibrary { $0.merge(other) }
+            let old = from.inside("pictures")
+            for mark in other.bookmarks {
+                guard let here = library.bookmark(for: mark.url)?.id else { continue }
+                for (a, b) in [(Pictures.bookmark(mark.id), Pictures.bookmark(here)), (Pictures.icon(mark.id), Pictures.icon(here))]
+                where !pictures.holds(b) { if let data = old.read(a) { pictures.keep(data, as: b) } }
+            }
+        }
+        if fresh, let data = from.read("session.json"), let other = try? JSONDecoder().decode(TabSession.self, from: data) {
+            pool.closeAll()
+            session = other
+            save("session.json", session)
+        }
+        shown.send()
+    }
+
+    // MARK: Parts taken away, own scripts
+
+    private func changeRules(_ body: (inout SiteRules) -> Void) {
+        body(&rules)
+        save("rules.json", rules)
+        pool.rules = rules
+    }
+
+    func hide(_ selector: String, words: String, on page: WebTab) {
+        guard let host = page.webView.url?.host?.lowercased() else { return }
+        let part = HiddenPart(host: host, selector: selector, words: words)
+        changeRules { $0.hidden.append(part) }
+        notices.send(Notice(text: "消しました", action: "元に戻す") { [weak self] in self?.unhide([part.id]) })
+    }
+
+    func unhide(_ ids: Set<UUID>) { changeRules { $0.hidden.removeAll { ids.contains($0.id) } } }
+    func keep(_ script: OwnScript) {
+        changeRules { rules in
+            if let i = rules.scripts.firstIndex(where: { $0.id == script.id }) { rules.scripts[i] = script } else { rules.scripts.append(script) }
+        }
+    }
+    func delete(script id: UUID) { changeRules { $0.scripts.removeAll { $0.id == id } } }
+
+    // MARK: Whole-page pictures, saved pages, files
+
+    /// A finished download. In a locked profile it moves inside; nil: it could not be kept.
+    func takeDownload(_ file: URL) -> KeptFile? {
+        defer { try? FileManager.default.removeItem(at: file) }
+        let kept = KeptFile(name: file.lastPathComponent)
+        guard let data = try? Data(contentsOf: file, options: .mappedIfSafe), (try? downloads.vault.write(data, as: kept.file)) != nil,
+              (try? downloads.add(kept)) != nil else { return nil }
+        return kept
+    }
+
+    /// An open copy to show or hand on. It goes away when the profile locks, or at the next start.
+    func openCopy(_ data: Data?, name: String) -> URL? {
+        guard let data else { return nil }
+        let folder = Self.passingFolder.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let file = folder.appendingPathComponent((name as NSString).lastPathComponent)
+        return (try? data.write(to: file, options: [.atomic, .completeFileProtection])) == nil ? nil : file
     }
 
     // MARK: History
