@@ -314,9 +314,11 @@ final class BrowserUITests: XCTestCase {
         XCTAssertTrue(see("テストの入口"), "the kept page shows nothing")
         XCTAssertFalse(advert.exists && advert.isHittable, "the part taken away is back on the kept page")
         shot("28-kept-page")
-        app.swipeUp()
+        // Reading on moves the page and takes the bars away.
+        for _ in 0..<3 where app.buttons["viewer-back"].isHittable { app.webViews.firstMatch.swipeUp() }
         shot("29-kept-page-reading")
-        app.swipeDown()
+        XCTAssertFalse(app.buttons["viewer-back"].isHittable, "the kept page does not scroll")
+        for _ in 0..<3 where !app.buttons["viewer-back"].isHittable { app.webViews.firstMatch.swipeDown() }
         app.buttons["viewer-back"].tap()
         XCTAssertTrue(app.buttons["viewer-back"].waitForNonExistence(timeout: 5), "the viewer does not close")
 

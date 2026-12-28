@@ -297,6 +297,7 @@ final class PageWorkTests: XCTestCase {
         let shown = await pictures(in: reader)
         XCTAssertEqual(Set(shown.keys), ["plain", "choices", "picture", "lazy", "script"])
         for (name, width) in shown { XCTAssertGreaterThan(width, 0, "\(name) does not show") }
+        XCTAssertGreaterThan(reader.scrollView.contentSize.height, 2600, "the page has no length to scroll")
         // And nothing comes from a site that does answer.
         addPicture(site + "other.png", to: reader)
         addPicture(site + "other.png", to: page.webView)

@@ -104,7 +104,9 @@ final class BrowserViewController: UIViewController {
         toast.bottomInset = { [weak self] in
             guard let self else { return 0 }
             let safe = view.safeAreaInsets.bottom
-            return presentedViewController != nil || slim || full ? max(safe, 8) : BottomBar.height(over: safe)
+            // A menu on its way out still counts as presented, but the bar is about to show.
+            let covered = presentedViewController.map { !$0.isBeingDismissed } ?? false
+            return covered || slim || full ? max(safe, 8) : BottomBar.height(over: safe)
         }
         browser.shown.sink { [weak self] in self?.showCurrent() }.store(in: &bag)
         browser.notices.sink { [weak self] in self?.toast.show($0, in: UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first) }.store(in: &bag)
