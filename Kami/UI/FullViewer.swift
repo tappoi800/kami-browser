@@ -40,6 +40,7 @@ final class FullViewer: UIViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = Style.page
+        view.accessibilityViewIsModal = true
         stage.clipsToBounds = true
         for part in [stage, top, bottom] {
             part.translatesAutoresizingMaskIntoConstraints = false
@@ -111,6 +112,7 @@ final class FullViewer: UIViewController {
 
     private func buttons() -> [UIView] {
         let back = UIButton.symbol("chevron.left", label: "戻る", size: 21) { [weak self] in self?.goBack() }
+        back.accessibilityIdentifier = "viewer-back"
         let site = UIButton.symbol("safari", label: "今のサイトを開く") { [weak self] in
             guard let self else { return }
             leave(for: address)
@@ -232,6 +234,8 @@ extension FullViewer: WKNavigationDelegate {
                                                                        forMainFrameOnly: false, in: .kami))
         let view = WKWebView(frame: CGRect(x: 0, y: 0, width: 390, height: 700), configuration: configuration)
         view.isFindInteractionEnabled = true
+        // The bars never lie over it.
+        view.scrollView.contentInsetAdjustmentBehavior = .never
         view.accessibilityIdentifier = "kept-page"
         return view
     }
@@ -293,6 +297,7 @@ final class LongPicture: UIScrollView, UIScrollViewDelegate {
         addSubview(holder)
         delegate = self
         maximumZoomScale = 4
+        contentInsetAdjustmentBehavior = .never
         alwaysBounceVertical = true
         backgroundColor = Style.page
     }

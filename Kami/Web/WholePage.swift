@@ -80,7 +80,11 @@ final class WholePage {
     /// Takes the page in parts. Each is handed over at once, so that only one is in memory.
     /// Returns how many there were, and whether the page was longer than what fits.
     func photograph(_ part: (Int, Data) throws -> Void) async throws -> (parts: Int, cut: Bool) {
-        try await working {
+        // Room for the clock and the bars is not part of the page.
+        let room = scroll.contentInsetAdjustmentBehavior
+        scroll.contentInsetAdjustmentBehavior = .never
+        defer { scroll.contentInsetAdjustmentBehavior = room }
+        return try await working {
             try await wakePictures(0.4)
             let screen = view.bounds.size
             guard screen.height > 0, scroll.contentSize.height > 0 else { throw Trouble.empty }

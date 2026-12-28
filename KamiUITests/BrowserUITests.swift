@@ -302,7 +302,7 @@ final class BrowserUITests: XCTestCase {
         XCTAssertTrue(app.buttons["写真アプリに送る"].waitForExistence(timeout: 6))
         Thread.sleep(forTimeInterval: 1)
         shot("27-whole-page")
-        app.buttons["戻る"].tap()
+        app.buttons["viewer-back"].tap()
         XCTAssertTrue(app.buttons["タブ一覧"].waitForExistence(timeout: 5))
 
         pageMenu("ページを保存")
@@ -311,10 +311,10 @@ final class BrowserUITests: XCTestCase {
         XCTAssertTrue(see("テストの入口"), "the kept page shows nothing")
         XCTAssertFalse(advert.exists && advert.isHittable, "the part taken away is back on the kept page")
         shot("28-kept-page")
-        app.webViews.firstMatch.swipeUp()
+        app.swipeUp()
         shot("29-kept-page-reading")
-        app.webViews.firstMatch.swipeDown()
-        app.buttons["戻る"].tap()
+        app.swipeDown()
+        app.buttons["viewer-back"].tap()
 
         // The list in the menu opens it too.
         openMenu("保存ページ")
