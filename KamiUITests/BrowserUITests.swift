@@ -9,6 +9,7 @@ final class BrowserUITests: XCTestCase {
         app = XCUIApplication()
         app.launchArguments = ["-fresh"]
         app.launchEnvironment["KAMI_OPEN"] = "http://localhost:8123/index.html"
+        if name.contains("testTakingAPartAway") { app.launchEnvironment["KAMI_NOTICE_SECONDS"] = "90" }
         app.launch()
         XCTAssertTrue(app.webViews.staticTexts["テストの入口"].waitForExistence(timeout: 40), "the first page did not open")
     }
