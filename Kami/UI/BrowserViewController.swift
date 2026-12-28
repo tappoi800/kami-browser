@@ -127,6 +127,7 @@ final class BrowserViewController: UIViewController {
         top.setSlim(false)
         leaveFull.isHidden = !value
         setNeedsStatusBarAppearanceUpdate()
+        toast.hidesStatusBar = value
         setNeedsUpdateOfHomeIndicatorAutoHidden()
         placeBars()
         UIView.animate(withDuration: UIAccessibility.isReduceMotionEnabled ? 0 : 0.22) { self.view.layoutIfNeeded() }

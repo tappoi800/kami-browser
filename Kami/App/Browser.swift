@@ -148,10 +148,17 @@ final class Browser: ObservableObject {
         changeHistory { $0.add(url: url, title: page.webView.title ?? "") }
     }
 
+    /// What is seen of the page: without the parts under the bars.
+    private static func look(at view: WKWebView) -> WKSnapshotConfiguration {
+        let configuration = WKSnapshotConfiguration()
+        configuration.rect = view.bounds.inset(by: view.safeAreaInsets)
+        configuration.snapshotWidth = 400
+        return configuration
+    }
+
     func takePicture(of page: WebTab, then done: (() -> Void)? = nil) {
         guard page.webView.window != nil, page.webView.url != nil else { done?(); return }
-        let configuration = WKSnapshotConfiguration()
-        configuration.snapshotWidth = 400
+        let configuration = Self.look(at: page.webView)
         configuration.afterScreenUpdates = false
         page.webView.takeSnapshot(with: configuration) { [weak self] image, _ in
             MainActor.assumeIsolated {
@@ -312,9 +319,7 @@ final class Browser: ObservableObject {
 
     /// Picture, icon and description as they are now. They are never fetched again.
     private func keepLook(of page: WebTab, for id: UUID) {
-        let configuration = WKSnapshotConfiguration()
-        configuration.snapshotWidth = 400
-        page.webView.takeSnapshot(with: configuration) { [weak self] image, _ in
+        page.webView.takeSnapshot(with: Self.look(at: page.webView)) { [weak self] image, _ in
             MainActor.assumeIsolated {
                 if let image { self?.pictures.save(image, as: Pictures.bookmark(id)); self?.objectWillChange.send() }
             }

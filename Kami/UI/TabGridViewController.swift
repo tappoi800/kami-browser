@@ -383,6 +383,9 @@ final class TabCard: UIView {
             card.isUserInteractionEnabled = false
             addSubview(card)
         }
+        // Darker than the card, so that the stack shows.
+        back1.backgroundColor = .systemGray5
+        back2.backgroundColor = .systemGray4
         pictureBox.clipsToBounds = true
         pictureBox.backgroundColor = Style.bar
         pictureBox.layer.cornerRadius = 12
@@ -450,7 +453,7 @@ final class TabCard: UIView {
 
     private func colour() {
         let line = Style.line.resolvedColor(with: traitCollection).cgColor
-        for card in [back1, back2] { card.layer.borderWidth = 0.5; card.layer.borderColor = line }
+        for card in [back1, back2] { card.layer.borderWidth = 1; card.layer.borderColor = line }
         let strong = current || joining
         body.layer.borderWidth = joining ? 4 : current ? 3 : 0.5
         body.layer.borderColor = strong ? Style.accent.resolvedColor(with: traitCollection).cgColor : line

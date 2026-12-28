@@ -87,7 +87,7 @@ private struct FolderRow: View {
         }
         .frame(minHeight: 52)
         .contentShape(Rectangle())
-        .overlay(alignment: .bottom) { Divider() }
+        .overlay(alignment: .bottom) { Rectangle().fill(Color(uiColor: Style.line)).frame(height: 0.5) }
     }
 }
 

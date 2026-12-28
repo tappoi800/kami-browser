@@ -14,6 +14,14 @@ final class Toast {
         }
     }
 
+    /// The topmost window decides about the status bar, so this one passes on what the main screen wants.
+    private final class Root: UIViewController {
+        var hidesStatusBar = false { didSet { setNeedsStatusBarAppearanceUpdate() } }
+        override var prefersStatusBarHidden: Bool { hidesStatusBar }
+    }
+
+    var hidesStatusBar = false { didSet { root.hidesStatusBar = hidesStatusBar } }
+    private let root = Root()
     private var window: PassingWindow?
     private let bubble = UIView()
     private let label = UILabel()
@@ -52,7 +60,6 @@ final class Toast {
         let window = PassingWindow(windowScene: scene)
         window.windowLevel = .normal + 1
         window.backgroundColor = .clear
-        let root = UIViewController()
         root.view.backgroundColor = .clear
         window.rootViewController = root
         window.bubble = bubble
