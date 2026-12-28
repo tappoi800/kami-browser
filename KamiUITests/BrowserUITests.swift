@@ -161,6 +161,24 @@ final class BrowserUITests: XCTestCase {
         shot("12-page-menu")
     }
 
+    func testStrokesOnTheBottomBar() {
+        openBehind("一番目")
+        let bar = app.buttons["タブ一覧"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        bar.press(forDuration: 0.05, thenDragTo: bar.withOffset(CGVector(dx: -130, dy: 0)))
+        XCTAssertTrue(see("一番目のページ"))
+        bar.press(forDuration: 0.05, thenDragTo: bar.withOffset(CGVector(dx: 130, dy: 0)))
+        XCTAssertTrue(see("テストの入口"))
+        bar.press(forDuration: 0.05, thenDragTo: bar.withOffset(CGVector(dx: 0, dy: 45)))
+        XCTAssertTrue(app.buttons["全画面を終わる"].waitForExistence(timeout: 4))
+        XCTAssertFalse(app.buttons["タブ一覧"].isHittable)
+        shot("13-full-screen")
+        app.buttons["全画面を終わる"].tap()
+        Thread.sleep(forTimeInterval: 0.6)
+        XCTAssertTrue(app.buttons["タブ一覧"].isHittable)
+        bar.press(forDuration: 0.05, thenDragTo: bar.withOffset(CGVector(dx: 0, dy: -160)))
+        XCTAssertTrue(app.staticTexts["tab-count"].waitForExistence(timeout: 5))
+    }
+
     func testTabsComeBackAfterRestart() {
         openBehind("一番目")
         XCUIDevice.shared.press(.home)

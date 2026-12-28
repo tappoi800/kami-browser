@@ -126,6 +126,14 @@ final class Browser: ObservableObject {
         shown.send()
     }
 
+    /// The tab to the right (1) or left (-1) in the order of the tab list.
+    func selectNeighbour(_ step: Int) {
+        let tabs = session.allTabs
+        guard let i = tabs.firstIndex(where: { $0.id == session.currentID }), let next = tabs[safe: i + step] else { return }
+        select(next.id)
+        notices.send(Notice(text: next.displayTitle))
+    }
+
     /// The live page tells where it is now.
     func pageMoved(_ page: WebTab) {
         guard let tab = session.tab(page.id), let url = page.webView.url, url.scheme != "about" else { return }

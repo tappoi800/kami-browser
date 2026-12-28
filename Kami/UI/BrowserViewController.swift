@@ -18,6 +18,9 @@ final class BrowserViewController: UIViewController {
     private var lastY: CGFloat = 0
     private var quietUntil = Date.distantPast
     private var slim = false
+    /// Neither bar nor the status bar shows; the small button at the bottom left ends it.
+    private var full = false
+    private lazy var leaveFull = UIButton.symbol("arrow.down.right.and.arrow.up.left", label: "全画面を終わる", size: 14) { [weak self] in self?.setFull(false) }
     private var askedForWords = false
 
     init(browser: Browser) {
@@ -61,6 +64,17 @@ final class BrowserViewController: UIViewController {
             failure.view.topAnchor.constraint(equalTo: top.bottomAnchor), failure.view.bottomAnchor.constraint(equalTo: bottom.topAnchor),
             failure.view.leadingAnchor.constraint(equalTo: view.leadingAnchor), failure.view.trailingAnchor.constraint(equalTo: view.trailingAnchor),
         ])
+        leaveFull.backgroundColor = Style.bar.withAlphaComponent(0.85)
+        leaveFull.layer.cornerRadius = 19
+        leaveFull.isHidden = true
+        leaveFull.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(leaveFull)
+        NSLayoutConstraint.activate([
+            leaveFull.widthAnchor.constraint(equalToConstant: 38), leaveFull.heightAnchor.constraint(equalToConstant: 38),
+            leaveFull.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 12),
+            leaveFull.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -6),
+        ])
+        bottom.addGestureRecognizer(UIPanGestureRecognizer(target: self, action: #selector(strokeBar)))
         connect()
 
         let edge = UIScreenEdgePanGestureRecognizer(target: self, action: #selector(edgeBack))
@@ -71,7 +85,7 @@ final class BrowserViewController: UIViewController {
         toast.bottomInset = { [weak self] in
             guard let self else { return 0 }
             let safe = view.safeAreaInsets.bottom
-            return presentedViewController != nil || slim ? max(safe, 8) : safe + BottomBar.height
+            return presentedViewController != nil || slim || full ? max(safe, 8) : safe + BottomBar.height
         }
         browser.shown.sink { [weak self] in self?.showCurrent() }.store(in: &bag)
         browser.notices.sink { [weak self] in self?.toast.show($0, in: self?.view.window?.windowScene) }.store(in: &bag)
@@ -95,15 +109,45 @@ final class BrowserViewController: UIViewController {
 
     private func placeBars() {
         let safe = view.safeAreaInsets
-        topHeight.constant = safe.top + (slim ? TopBar.slimHeight : TopBar.height)
+        topHeight.constant = full ? 0 : safe.top + (slim ? TopBar.slimHeight : TopBar.height)
         bottomHeight.constant = safe.bottom + BottomBar.height
-        bottomEdge.constant = slim ? 0 : -bottomHeight.constant
-        stage.additionalSafeAreaInsets = UIEdgeInsets(top: slim ? TopBar.slimHeight : TopBar.height, left: 0,
-                                                      bottom: slim ? 0 : BottomBar.height, right: 0)
+        bottomEdge.constant = slim || full ? 0 : -bottomHeight.constant
+        stage.additionalSafeAreaInsets = UIEdgeInsets(top: full ? 0 : slim ? TopBar.slimHeight : TopBar.height, left: 0,
+                                                      bottom: slim || full ? 0 : BottomBar.height, right: 0)
+    }
+
+    override var prefersStatusBarHidden: Bool { full }
+    override var prefersHomeIndicatorAutoHidden: Bool { full }
+
+    private func setFull(_ value: Bool) {
+        guard full != value else { return }
+        full = value
+        quietUntil = Date().addingTimeInterval(0.4)
+        slim = false
+        top.setSlim(false)
+        leaveFull.isHidden = !value
+        setNeedsStatusBarAppearanceUpdate()
+        setNeedsUpdateOfHomeIndicatorAutoHidden()
+        placeBars()
+        UIView.animate(withDuration: UIAccessibility.isReduceMotionEnabled ? 0 : 0.22) { self.view.layoutIfNeeded() }
+        toast.follow()
+    }
+
+    /// Strokes along the bottom bar: sideways to the next tab, up to all tabs, down to full screen.
+    @objc private func strokeBar(_ pan: UIPanGestureRecognizer) {
+        guard pan.state == .ended else { return }
+        let way = pan.translation(in: view)
+        if abs(way.x) > abs(way.y) {
+            if abs(way.x) > 50 { browser.selectNeighbour(way.x < 0 ? 1 : -1) }
+        } else if way.y < -25 {
+            showTabs()
+        } else if way.y > 18 {
+            setFull(true)
+        }
     }
 
     private func setSlim(_ value: Bool) {
-        guard slim != value else { return }
+        guard !full, slim != value else { return }
         slim = value
         quietUntil = Date().addingTimeInterval(0.3)
         placeBars()
@@ -234,6 +278,7 @@ final class BrowserViewController: UIViewController {
     }
 
     private func presentSheet(_ screen: UIViewController, detents: [UISheetPresentationController.Detent] = [.large()]) {
+        setFull(false)
         setSlim(false)
         toast.hide()
         screen.modalPresentationStyle = .pageSheet
