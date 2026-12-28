@@ -20,6 +20,15 @@ struct KeptArchive {
     /// The addresses whose contents are in here.
     var addresses: Set<String> { Set(parts.filter(Self.isFull).compactMap { $0["WebResourceURL"] as? String }) }
 
+    /// Those of the page, of the pages within it and of all their parts.
+    var allAddresses: [String] { Self.allAddresses(in: root) }
+
+    private static func allAddresses(in archive: [String: Any]) -> [String] {
+        let main = (archive["WebMainResource"] as? [String: Any]).map { [$0] } ?? []
+        let parts = archive["WebSubresources"] as? [[String: Any]] ?? [], inner = archive["WebSubframeArchives"] as? [[String: Any]] ?? []
+        return (main + parts).filter(isFull).compactMap { $0["WebResourceURL"] as? String } + inner.flatMap(allAddresses)
+    }
+
     mutating func add(_ found: [FoundPart]) {
         let new = Set(found.map(\.address))
         parts = parts.filter { !new.contains($0["WebResourceURL"] as? String ?? "") } + found.map {

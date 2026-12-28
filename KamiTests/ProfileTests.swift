@@ -268,29 +268,13 @@ final class PageWorkTests: XCTestCase {
         XCTAssertEqual(colour(parts[0], y: 920), "red")
     }
 
-    /// This machine by its number: iOS never sends "localhost" through a proxy, so that name would prove nothing.
-    private func ownAddress() -> String? {
-        var list: UnsafeMutablePointer<ifaddrs>?
-        guard getifaddrs(&list) == 0 else { return nil }
-        defer { freeifaddrs(list) }
-        var next = list
-        while let item = next?.pointee {
-            next = item.ifa_next
-            guard let address = item.ifa_addr, address.pointee.sa_family == UInt8(AF_INET),
-                  item.ifa_flags & UInt32(IFF_LOOPBACK) == 0, item.ifa_flags & UInt32(IFF_UP) != 0 else { continue }
-            var name = [CChar](repeating: 0, count: Int(NI_MAXHOST))
-            if getnameinfo(address, socklen_t(address.pointee.sa_len), &name, socklen_t(name.count), nil, 0, NI_NUMERICHOST) == 0 { return String(cString: name) }
-        }
-        return nil
-    }
-
     private func addPicture(_ address: String, to view: WKWebView) {
         view.evaluateJavaScript("{ const i = new Image(); i.id = 'new'; i.src = '\(address)'; document.body.append(i) } 0", in: nil, in: .kami) { _ in }
     }
 
     /// The pages come from the server that CI starts.
     func testAKeptPageShowsItsPicturesWithoutAConnection() async throws {
-        let site = "http://\(try XCTUnwrap(ownAddress())):8123/"
+        let site = "http://localhost:8123/"
         try await open("<p>first</p>")
         page.load(URL(string: site + "pictures.html")!)
         try await Task.sleep(nanoseconds: 1_000_000_000)
@@ -301,20 +285,31 @@ final class PageWorkTests: XCTestCase {
         let kept = try XCTUnwrap(KeptArchive(data)).addresses.compactMap { URL(string: $0)?.lastPathComponent }
         for name in ["plain.png", "choice.png", "late.png", "back.png"] { XCTAssertTrue(kept.contains(name), "\(name) is not in \(kept)") }
 
-        let reader = FullViewer.reader(selectors: [:], sealed: true)
+        // The same page from a site where nobody answers: whatever shows comes out of the archive.
+        var gone = data
+        while let place = gone.range(of: Data("localhost:8123".utf8)) { gone.replaceSubrange(place, with: Data("localhost:8124".utf8)) }
+        let address = URL(string: "http://localhost:8124/pictures.html")!
+        let reader = FullViewer.reader(selectors: [:])
         window.rootViewController!.view.addSubview(reader)
-        reader.load(data, mimeType: "application/x-webarchive", characterEncodingName: "utf-8", baseURL: URL(string: site + "pictures.html")!)
+        await KeptSeal.close(reader, archive: gone, page: address)
+        reader.load(gone, mimeType: "application/x-webarchive", characterEncodingName: "utf-8", baseURL: address)
         try await Task.sleep(nanoseconds: 2_000_000_000)
         let shown = await pictures(in: reader)
         XCTAssertEqual(Set(shown.keys), ["plain", "choices", "picture", "lazy", "script"])
         for (name, width) in shown { XCTAssertGreaterThan(width, 0, "\(name) does not show") }
-        // Nothing comes from the site, though the server is there.
+        // And nothing comes from a site that does answer.
         addPicture(site + "other.png", to: reader)
         addPicture(site + "other.png", to: page.webView)
         try await Task.sleep(nanoseconds: 1_500_000_000)
         let later = await pictures(in: reader), visited = await pictures(in: page.webView)
         XCTAssertGreaterThan(visited["new"] ?? 0, 0, "the site is not there, so this proves nothing")
         XCTAssertEqual(later["new"], 0, "a kept page reached the site")
+    }
+
+    func testTheSealKnowsAddressesByTheLetter() throws {
+        XCTAssertEqual(KeptSeal.exact("https://a.jp/x.png?a=(1)|b#c"), #"https://a\.jp/x\.png\?a=\(1\)\|b"#)
+        let rules = try KeptSeal.rules(allowing: ["https://a.jp/x.png", "data:image/png;base64,AA", "https://a.jp/絵.png"])
+        XCTAssertEqual(try XCTUnwrap(JSONSerialization.jsonObject(with: Data(rules.utf8)) as? [Any]).count, 3)
     }
 
     /// Pictures that WebKit left out are fetched and put in.

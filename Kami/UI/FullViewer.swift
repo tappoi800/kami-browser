@@ -1,5 +1,4 @@
 import ImageIO
-import Network
 import Photos
 import UIKit
 import WebKit
@@ -219,16 +218,9 @@ final class FullViewer: UIViewController {
 // MARK: - Kept pages: without their scripts and without a connection, so that they stay what they were
 
 extension FullViewer: WKNavigationDelegate {
-    /// `sealed`: without any connection.
-    static func reader(selectors: [String: [String]], sealed: Bool) -> WKWebView {
+    static func reader(selectors: [String: [String]]) -> WKWebView {
         let configuration = WKWebViewConfiguration()
-        let store = WKWebsiteDataStore.nonPersistent()
-        // Everything goes to a door that is shut: what shows is what was kept, today and when the site is gone.
-        // Pages from before this rule lack pictures and still get them from the site.
-        if sealed, let port = NWEndpoint.Port(rawValue: 9) {
-            store.proxyConfigurations = [ProxyConfiguration(httpCONNECTProxy: .hostPort(host: "127.0.0.1", port: port))]
-        }
-        configuration.websiteDataStore = store
+        configuration.websiteDataStore = .nonPersistent()
         // Parts taken away stay away here too.
         configuration.userContentController.addUserScript(WKUserScript(source: PageScript.hide(selectors), injectionTime: .atDocumentStart,
                                                                        forMainFrameOnly: false, in: .kami))
@@ -241,14 +233,18 @@ extension FullViewer: WKNavigationDelegate {
     }
 
     private func open(_ page: KeptPage) {
-        let view = Self.reader(selectors: browser.rules.selectors, sealed: page.missing != nil)
+        let view = Self.reader(selectors: browser.rules.selectors)
         view.navigationDelegate = self
         view.pageZoom = CGFloat(browser.settings.zoom) / 100
         trail.append((page, view))
         stage.pin(view)
         showLast()
         guard let data = browser.kept.vault.read(page.page) else { return browser.notices.send(.init(text: "このページのファイルが見つかりません")) }
-        view.load(data, mimeType: "application/x-webarchive", characterEncodingName: "utf-8", baseURL: page.url)
+        Task {
+            // Pages from before 0.3.0 lack pictures and still get them from the site.
+            if page.missing != nil { await KeptSeal.close(view, archive: data, page: page.url) }
+            view.load(data, mimeType: "application/x-webarchive", characterEncodingName: "utf-8", baseURL: page.url)
+        }
     }
 
     private func showLast() {
