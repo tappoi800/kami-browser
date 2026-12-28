@@ -75,6 +75,14 @@ final class WebPool {
         return page
     }
 
+    /// A page of its own that belongs to no tab: it is saved while the person reads on.
+    func loosePage() -> WebTab {
+        let configuration = configuration()
+        // Nobody sees it, so nobody should hear it.
+        configuration.mediaTypesRequiringUserActionForPlayback = .all
+        return WebTab(id: UUID(), configuration: configuration)
+    }
+
     func adopt(_ page: WebTab) {
         page.delegate = delegate
         page.downloadFolder = downloads

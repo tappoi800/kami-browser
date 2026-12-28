@@ -58,6 +58,9 @@ jobs:
             -destination "platform=iOS Simulator,id=$UDID" -derivedDataPath build/DerivedData \
             | grep -E "(error|warning): |\*\* " | sort -u
 
+      - name: Serve the test pages
+        run: nohup python3 -m http.server 8123 --bind 0.0.0.0 --directory KamiUITests/site > /dev/null 2>&1 &
+
       - name: Unit tests
         run: |
           set -o pipefail
@@ -73,7 +76,6 @@ jobs:
           # Typed text must reach the field: no hardware keyboard, no first-use keyboard tips.
           defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool false
           xcrun simctl spawn "$UDID" defaults write com.apple.keyboard.preferences DidShowContinuousPathIntroduction -bool true
-          python3 -m http.server 8123 --bind 0.0.0.0 --directory KamiUITests/site > /dev/null 2>&1 &
           xcodebuild test-without-building -project Kami.xcodeproj -scheme Kami -only-testing:KamiUITests \
             -destination "platform=iOS Simulator,id=$UDID" -derivedDataPath build/DerivedData \
             | tee /tmp/ui-tests.log | grep -E "error: |Test Case.*(passed|failed)|Executed|\*\* "

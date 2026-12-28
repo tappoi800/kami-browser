@@ -147,6 +147,52 @@ enum PageScript {
     })();
     """
 
+    /// Pictures that wait to be scrolled to are asked for at once.
+    static let wakePictures = "for (const i of document.querySelectorAll('img[loading=lazy],iframe[loading=lazy]')) i.loading = 'eager'; 0"
+    static let picturesOnTheWay = "[...document.images].filter(i => (i.currentSrc || i.src) && !i.complete).length"
+
+    /// Makes the page stand on its own before it is kept: one address for each picture, whatever chose it.
+    /// Gives back the addresses of everything it shows, and of the pictures that would be missed.
+    static let settlePictures = """
+    const all = new Set(), seen = new Set();
+    const whole = u => { try { const x = new URL(u, document.baseURI); x.hash = ''; return /^https?:$/.test(x.protocol) ? x.href : null; } catch { return null; } };
+    const add = u => { const a = u && whole(u); if (a) all.add(a); return a; };
+    for (const n of document.querySelectorAll('noscript')) n.remove();
+    for (const i of [...document.images]) {
+      let u = i.currentSrc || i.src;
+      if (!u) continue;
+      const shows = i.naturalWidth > 1 && i.getClientRects().length > 0;
+      if (u.startsWith('blob:')) try {
+        const b = await (await fetch(u)).blob();
+        if (b.size < 8e6) u = await new Promise((done, no) => { const r = new FileReader(); r.onload = () => done(r.result); r.onerror = no; r.readAsDataURL(b); });
+      } catch {}
+      if (i.srcset || (i.parentElement && i.parentElement.localName === 'picture')) {
+        // Without the choices the picture would show in its raw size.
+        if (i.naturalWidth && !i.hasAttribute('width') && !i.hasAttribute('height')) { const w = i.naturalWidth, h = i.naturalHeight; i.width = w; i.height = h; }
+        i.src = u;
+        i.removeAttribute('srcset'); i.removeAttribute('sizes');
+        if (i.parentElement && i.parentElement.localName === 'picture') for (const s of i.parentElement.querySelectorAll('source')) s.remove();
+      } else if (i.src !== u) i.src = u;
+      i.removeAttribute('crossorigin'); i.removeAttribute('loading');
+      const a = add(u);
+      if (a && shows) seen.add(a);
+    }
+    const inside = v => { for (const m of (v || '').matchAll(/url\\("([^"]+)"\\)/g)) add(m[1]); };
+    let count = 0;
+    for (const e of document.querySelectorAll('body, body *')) {
+      if (++count > 6000) break;
+      for (const p of [null, '::before', '::after']) {
+        const s = getComputedStyle(e, p);
+        if (p && s.content === 'none') continue;
+        inside(s.backgroundImage); inside(s.listStyleImage); inside(s.webkitMaskImage);
+      }
+    }
+    for (const v of document.querySelectorAll('video[poster]')) add(v.poster);
+    for (const v of document.querySelectorAll('svg image')) add(v.href && v.href.baseVal);
+    for (const v of document.querySelectorAll('link[rel~=stylesheet]')) add(v.href);
+    return { all: [...all], seen: [...seen] };
+    """
+
     /// Bars that stay while a page scrolls would be in every piece of a whole-page picture.
     static let holdBars = """
     (() => {

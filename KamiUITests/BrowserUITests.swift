@@ -290,40 +290,74 @@ final class BrowserUITests: XCTestCase {
         notice("消しました")
         XCTAssertTrue(advert.waitForNonExistence(timeout: 5))
 
+        // In the background: the page can be used meanwhile.
         pageMenu("全体スクショ")
-        let seen = app.buttons["notice-action"]
-        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "identifier == 'notice' AND label CONTAINS '保存しました'")).firstMatch.waitForExistence(timeout: 40))
-        seen.tap()
-        let shotRow = app.buttons.matching(NSPredicate(format: "label CONTAINS 'テストの入口'")).firstMatch
-        XCTAssertTrue(shotRow.waitForExistence(timeout: 6))
-        shotRow.tap()
+        notice("裏で撮影しています")
+        link("一番目").tap()
+        XCTAssertTrue(see("一番目のページ"), "the page cannot be used while it is photographed")
+        shot("26-working")
+        app.buttons["戻る"].tap()
+        XCTAssertTrue(see("テストの入口"))
+        openWhenDone("全体スクショを保存しました")
         XCTAssertTrue(app.buttons["写真アプリに送る"].waitForExistence(timeout: 6))
-        shot("26-whole-page")
-        let bar = app.navigationBars.firstMatch
-        bar.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2))
-            .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.95)))
-        XCTAssertTrue(bar.waitForNonExistence(timeout: 5), "the pictures did not go away")
+        Thread.sleep(forTimeInterval: 1)
+        shot("27-whole-page")
+        app.buttons["戻る"].tap()
+        XCTAssertTrue(app.buttons["タブ一覧"].waitForExistence(timeout: 5))
 
         pageMenu("ページを保存")
-        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "identifier == 'notice' AND label CONTAINS 'ページを保存しました'")).firstMatch.waitForExistence(timeout: 40))
-        app.buttons["notice-action"].tap()
-        let keptRow = app.buttons.matching(NSPredicate(format: "label CONTAINS 'テストの入口'")).firstMatch
-        XCTAssertTrue(keptRow.waitForExistence(timeout: 6))
-        shot("27-kept-list")
-        keptRow.tap()
-        Thread.sleep(forTimeInterval: 2)
-        shot("28-kept-page")
-        let words = app.webViews.staticTexts.matching(NSPredicate(format: "label == 'テストの入口'")).allElementsBoundByIndex
-        XCTAssertTrue(words.contains { $0.isHittable }, "the kept page shows nothing")
+        openWhenDone("ページを保存しました")
+        XCTAssertTrue(app.staticTexts["viewer-title"].waitForExistence(timeout: 6))
+        XCTAssertTrue(see("テストの入口"), "the kept page shows nothing")
         XCTAssertFalse(advert.exists && advert.isHittable, "the part taken away is back on the kept page")
+        shot("28-kept-page")
+        app.webViews.firstMatch.swipeUp()
+        shot("29-kept-page-reading")
+        app.webViews.firstMatch.swipeDown()
+        app.buttons["戻る"].tap()
+
+        // The list in the menu opens it too.
+        openMenu("保存ページ")
+        let row = app.buttons.matching(NSPredicate(format: "label CONTAINS 'テストの入口'")).firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 6))
+        shot("30-kept-list")
+        row.tap()
+        XCTAssertTrue(app.staticTexts["viewer-title"].waitForExistence(timeout: 6))
+        app.buttons["今のサイトを開く"].tap()
+        XCTAssertTrue(app.buttons["タブ一覧"].waitForExistence(timeout: 8))
+        XCTAssertEqual(app.buttons["タブ一覧"].value as? String, "2")
+    }
+
+    private func openWhenDone(_ text: String) {
+        let label = app.staticTexts.matching(NSPredicate(format: "identifier == 'notice' AND label CONTAINS %@", text)).firstMatch
+        XCTAssertTrue(label.waitForExistence(timeout: 60), "no notice: \(text)")
+        app.buttons["notice-action"].tap()
+    }
+
+    func testANewTabFromAllTabs() {
+        app.buttons["タブ一覧"].tap()
+        XCTAssertTrue(app.buttons["新しいタブ"].waitForExistence(timeout: 5))
+        shot("31-tabs-plus")
+        app.buttons["新しいタブ"].tap()
+        XCTAssertTrue(app.textFields["search-field"].waitForExistence(timeout: 5))
+        app.buttons["やめる"].tap()
+        XCTAssertTrue(see("テストの入口"))
+        // Pulled down, the menu closes.
+        app.buttons["メニュー"].tap()
+        let title = app.navigationBars["メニュー"]
+        XCTAssertTrue(title.waitForExistence(timeout: 5))
+        shot("32-menu-edge")
+        title.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
+            .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.97)))
+        XCTAssertTrue(title.waitForNonExistence(timeout: 5), "the menu did not close")
     }
 
     func testSettings() {
         openMenu("設定")
         XCTAssertTrue(app.staticTexts["テーマ"].waitForExistence(timeout: 5))
-        shot("29-settings-half")
+        shot("33-settings-half")
         app.swipeUp()
-        shot("30-settings-end")
+        shot("34-settings-end")
         XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label CONTAINS '自作JavaScript'")).firstMatch.waitForExistence(timeout: 5))
     }
 }

@@ -209,30 +209,33 @@ final class PageWorkTests: XCTestCase {
         try await open("<header style='position:fixed;top:0;width:100%;height:40px;background:#00f'></header><div style='height:3000px;background:#f00'></div><div style='height:3000px;background:#0a0'></div>")
         var parts: [UIImage] = []
         let made = try await WholePage(page).photograph { _, data in parts.append(try XCTUnwrap(UIImage(data: data))) }
-        XCTAssertEqual(made.parts, 2)
+        XCTAssertGreaterThanOrEqual(made.parts, 2)
+        let fine = page.webView.traitCollection.displayScale
+        XCTAssertEqual(parts[0].size.width, 390 * fine, accuracy: 1, "coarser than the screen")
         XCTAssertFalse(made.cut)
-        XCTAssertEqual(parts.reduce(0) { $0 + $1.size.height } / 2, 6000, accuracy: 4)
+        XCTAssertEqual(parts.reduce(0) { $0 + $1.size.height } / fine, 6000, accuracy: 6)
         // The bar that stays while scrolling is there once: at the top.
         XCTAssertEqual(colour(parts[0], y: 20), "blue")
         XCTAssertEqual(colour(parts[0], y: 620), "red")
-        XCTAssertEqual(colour(parts[1], y: 100), "green")
+        XCTAssertEqual(colour(parts[parts.count - 1], y: 100), "green")
         let bar = await js("getComputedStyle(document.querySelector('header')).visibility") as? String
         XCTAssertEqual(bar, "visible")
     }
 
-    /// The colour in the middle, `y` points down, of a picture with two pixels to the point.
+    /// The colour in the middle, `y` points down, of a picture of a page 390 points wide.
     private func colour(_ image: UIImage, y: Int) -> String {
         var pixel = [UInt8](repeating: 0, count: 4)
         let context = CGContext(data: &pixel, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
                                 bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
         let whole = image.cgImage!
-        context.draw(whole.cropping(to: CGRect(x: whole.width / 2, y: y * 2, width: 1, height: 1))!, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+        context.draw(whole.cropping(to: CGRect(x: whole.width / 2, y: y * whole.width / 390, width: 1, height: 1))!, in: CGRect(x: 0, y: 0, width: 1, height: 1))
         return pixel[2] > 150 ? "blue" : pixel[0] > 150 ? "red" : pixel[1] > 100 ? "green" : "other \(pixel)"
     }
 
     func testAPageIsArchivedAndItsWordsReplaced() async throws {
         try await open("<p> Hello there </p><p>Second line</p><script>var x = 'not me'</script>")
-        let data = try await WholePage(page).archive()
+        let (data, missing) = try await WholePage(page).archive()
+        XCTAssertEqual(missing, 0)
         XCTAssertNotNil(data.range(of: Data("Second line".utf8)))
         let found = await js(PageScript.words) as? [String: Any]
         XCTAssertEqual(found?["words"] as? [String], ["Hello there", "Second line"])
@@ -244,6 +247,88 @@ final class PageWorkTests: XCTestCase {
         _ = await js(PageScript.originalWords)
         text = await js("document.querySelector('p').textContent") as? String
         XCTAssertEqual(text, " Hello there ")
+    }
+
+    private func pictures(in view: WKWebView) async -> [String: Int] {
+        let found: [String: Int]? = await withCheckedContinuation { done in
+            view.evaluateJavaScript("Object.fromEntries([...document.images].map(i => [i.id, i.complete ? i.naturalWidth : 0]))", in: nil, in: .kami) {
+                done.resume(returning: (try? $0.get()) as? [String: Int])
+            }
+        }
+        return found ?? [:]
+    }
+
+    /// The pages come from the server that CI starts.
+    func testAKeptPageShowsItsPicturesWithoutAConnection() async throws {
+        try await open("<p>first</p>")
+        page.load(URL(string: "http://localhost:8123/pictures.html")!)
+        try await Task.sleep(nanoseconds: 1_000_000_000)
+        let ready = await WholePage.ready(page)
+        XCTAssertTrue(ready)
+        let (data, missing) = try await WholePage(page).archive()
+        XCTAssertEqual(missing, 0)
+        let kept = try XCTUnwrap(KeptArchive(data)).addresses.compactMap { URL(string: $0)?.lastPathComponent }
+        for name in ["plain.png", "choice.png", "late.png", "back.png"] { XCTAssertTrue(kept.contains(name), "\(name) is not in \(kept)") }
+
+        let reader = FullViewer.reader(selectors: [:], sealed: true)
+        page.webView.removeFromSuperview()
+        window.rootViewController!.view.addSubview(reader)
+        reader.load(data, mimeType: "application/x-webarchive", characterEncodingName: "utf-8", baseURL: URL(string: "http://localhost:8123/pictures.html")!)
+        try await Task.sleep(nanoseconds: 2_000_000_000)
+        let shown = await pictures(in: reader)
+        XCTAssertEqual(Set(shown.keys), ["plain", "choices", "picture", "lazy", "script"])
+        for (name, width) in shown { XCTAssertGreaterThan(width, 0, "\(name) does not show") }
+        // Nothing comes from the site, though the server is there.
+        reader.evaluateJavaScript("const i = new Image(); i.id = 'new'; i.src = 'http://localhost:8123/other.png'; document.body.append(i); 0", in: nil, in: .kami) { _ in }
+        try await Task.sleep(nanoseconds: 1_500_000_000)
+        let later = await pictures(in: reader)
+        XCTAssertEqual(later["new"], 0, "a kept page reached the site")
+    }
+
+    /// Pictures that WebKit left out are fetched and put in.
+    func testAnArchiveIsCompleted() async throws {
+        try await open("<p>x</p>")
+        let (data, _) = try await WholePage(page).archive()
+        var archive = try XCTUnwrap(KeptArchive(data))
+        let address = "http://localhost:8123/other.png", site = URL(string: "http://localhost:8123/pictures.html")!
+        XCTAssertFalse(archive.addresses.contains(address))
+        let found = await PartFetcher.fetch([address, "http://localhost:8123/none.png", "http://localhost:8123/one.html"], page: site, agent: "test", cookies: [])
+        XCTAssertEqual(found.map(\.address), [address])
+        archive.add(found)
+        let again = try XCTUnwrap(KeptArchive(archive.data()))
+        XCTAssertTrue(again.addresses.contains(address))
+    }
+
+    func testWorkBehindThePage() async throws {
+        try await open("<p>reading</p>")
+        let backstage = Backstage(makePage: { [browser] in browser!.pool.loosePage() }, size: { CGSize(width: 390, height: 600) })
+        var titles: [String] = [], failures = -1
+        let site = URL(string: "http://localhost:8123/")!
+        let job = Backstage.Job(name: "test", pages: ["one.html", "two.html"].map { .init(url: site.appendingPathComponent($0), title: "") }, each: { tab, work, _ in
+            let (data, missing) = try await work.archive()
+            XCTAssertFalse(data.isEmpty)
+            XCTAssertEqual(missing, 0)
+            titles.append(tab.webView.title ?? "")
+        }, done: { failed, _ in failures = failed.count })
+        XCTAssertTrue(backstage.add(job))
+        XCTAssertFalse(backstage.add(job), "the same twice")
+        for _ in 0..<150 where failures < 0 { try await Task.sleep(nanoseconds: 200_000_000) }
+        XCTAssertEqual(failures, 0)
+        XCTAssertEqual(titles, ["一番目のページ", "二番目のページ"])
+        XCTAssertEqual(page.webView.url?.host, "test.example", "the page being read moved")
+        XCTAssertTrue(Backstage.isSame(URL(string: "https://www.a.jp/x/?s=1#2")!, URL(string: "https://a.jp/x")!))
+        XCTAssertFalse(Backstage.isSame(URL(string: "https://a.jp/login")!, URL(string: "https://a.jp/x")!))
+    }
+
+    func testTheLineBetweenTwoPagesStaysWhenTheBarsLeave() {
+        let stage = Stage(frame: CGRect(x: 0, y: 100, width: 390, height: 640))
+        stage.show([WKWebView(), WKWebView()], active: 0)
+        func line() -> CGFloat? { stage.subviews.first { $0.accessibilityIdentifier == "split-grip" }.map { $0.frame.minY + stage.frame.minY } }
+        let before = line()
+        XCTAssertEqual(before ?? 0, 412, accuracy: 1)
+        stage.frame = CGRect(x: 0, y: 60, width: 390, height: 780)
+        stage.layoutIfNeeded()
+        XCTAssertEqual(line(), before)
     }
 
     func testOwnScriptsRunOnTheirSiteOnly() async throws {

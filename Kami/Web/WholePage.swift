@@ -11,7 +11,7 @@ final class WholePage {
 
     /// Longer pages end here: about this many screens.
     static let mostScreens = 80
-    private static let screensPerPart = 8
+    private static let screensPerPart = 4
 
     private let page: WebTab
     private var view: WKWebView { page.webView }
@@ -30,6 +30,12 @@ final class WholePage {
         }
     }
 
+    private func number(_ code: String) async -> Int {
+        await withCheckedContinuation { done in
+            view.evaluateJavaScript(code, in: nil, in: .kami) { done.resume(returning: (try? $0.get()) as? Int ?? 0) }
+        }
+    }
+
     private func pause(_ seconds: Double) async throws {
         try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
         if stopped { throw Trouble.stopped }
@@ -41,6 +47,7 @@ final class WholePage {
 
     /// Walks down once, so that pictures that load on the way are there.
     private func wakePictures(_ share: Double) async throws {
+        await js(PageScript.wakePictures)
         let step = view.bounds.height * 0.9
         var y: CGFloat = 0
         while y < height {
@@ -49,7 +56,13 @@ final class WholePage {
             try await pause(0.18)
             y += step
         }
-        for _ in 0..<20 where view.isLoading { try await pause(0.15) }
+        // Some come long after the page says that it is there.
+        let until = Date().addingTimeInterval(12)
+        while Date() < until {
+            let loading = view.isLoading, waiting = await number(PageScript.picturesOnTheWay)
+            guard loading || waiting > 0 else { break }
+            try await pause(0.2)
+        }
         try await pause(0.3)
     }
 
@@ -78,28 +91,34 @@ final class WholePage {
             for start in stride(from: 0, to: count, by: Self.screensPerPart) {
                 let top = CGFloat(start) * screen.height
                 let bottom = min(total, CGFloat(start + Self.screensPerPart) * screen.height)
-                var pieces: [(CGFloat, UIImage)] = []
+                // As fine as the screen, and drawn piece by piece: only one piece is in memory beside the picture.
+                let fine = max(1, view.traitCollection.displayScale)
+                let wide = Int((screen.width * fine).rounded()), tall = max(1, Int(((bottom - top) * fine).rounded()))
+                guard let canvas = CGContext(data: nil, width: wide, height: tall, bitsPerComponent: 8, bytesPerRow: 0,
+                                             space: CGColorSpace(name: CGColorSpace.displayP3) ?? CGColorSpaceCreateDeviceRGB(),
+                                             bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { throw Trouble.empty }
+                canvas.setFillColor(UIColor.white.cgColor)
+                canvas.fill(CGRect(x: 0, y: 0, width: wide, height: tall))
                 for i in start..<min(count, start + Self.screensPerPart) {
                     // The last screen lies against the end of the page.
                     let y = max(0, min(CGFloat(i) * screen.height, total - screen.height))
                     go(to: y)
                     try await pause(0.22)
-                    pieces.append((y, try await shot()))
+                    if let piece = try await shot().cgImage {
+                        // A canvas counts from its bottom.
+                        let height = screen.height * fine
+                        canvas.draw(piece, in: CGRect(x: 0, y: CGFloat(tall) - (y - top) * fine - height, width: CGFloat(wide), height: height))
+                    }
                     if first {
                         first = false
                         await js(PageScript.holdBars)
                     }
                     progress(0.4 + 0.6 * Double(i + 1) / Double(count))
                 }
-                let format = UIGraphicsImageRendererFormat()
-                format.scale = 2
-                format.opaque = true
-                let size = CGSize(width: screen.width, height: max(1, bottom - top))
-                let data = UIGraphicsImageRenderer(size: size, format: format).jpegData(withCompressionQuality: 0.82) { context in
-                    UIColor.white.setFill()
-                    context.fill(CGRect(origin: .zero, size: size))
-                    for (y, image) in pieces { image.draw(in: CGRect(x: 0, y: y - top, width: screen.width, height: screen.height)) }
-                }
+                guard let whole = canvas.makeImage() else { throw Trouble.empty }
+                // Beside the main thread: the person reads on meanwhile.
+                let picture = await Task.detached(priority: .utility) { UIImage(cgImage: whole).jpegData(compressionQuality: 0.9) }.value
+                guard let data = picture else { throw Trouble.empty }
                 try part(parts, data)
                 parts += 1
             }
@@ -115,20 +134,45 @@ final class WholePage {
         }
     }
 
-    /// The page as it is now, with its pictures and styles, in one piece.
-    func archive() async throws -> Data {
+    /// The page as it is now, with its pictures and styles, in one piece, and how many pictures could not be had.
+    func archive() async throws -> (data: Data, missing: Int) {
         try await working {
             try await wakePictures(0.9)
             go(to: 0)
-            return try await withCheckedThrowingContinuation { done in
+            let found = await settled()
+            let raw: Data = try await withCheckedThrowingContinuation { done in
                 view.createWebArchiveData { done.resume(with: $0) }
             }
+            guard var archive = KeptArchive(raw) else { return (raw, found.seen.count) }
+            let lacking = found.all.filter { !archive.addresses.contains($0) }
+            if !lacking.isEmpty, let url = view.url {
+                let cookies = await view.configuration.websiteDataStore.httpCookieStore.allCookies()
+                archive.add(await PartFetcher.fetch(lacking, page: url, agent: await agent(), cookies: cookies))
+                if stopped { throw Trouble.stopped }
+            }
+            progress(1)
+            let there = archive.addresses
+            return (try archive.data(), found.seen.filter { !there.contains($0) }.count)
+        }
+    }
+
+    private func settled() async -> (all: [String], seen: [String]) {
+        let answer: [String: Any]? = await withCheckedContinuation { done in
+            view.callAsyncJavaScript(PageScript.settlePictures, arguments: [:], in: nil, in: .kami) { done.resume(returning: (try? $0.get()) as? [String: Any]) }
+        }
+        return (answer?["all"] as? [String] ?? [], answer?["seen"] as? [String] ?? [])
+    }
+
+    private func agent() async -> String {
+        await withCheckedContinuation { done in
+            view.evaluateJavaScript("navigator.userAgent", in: nil, in: .kami) { done.resume(returning: (try? $0.get()) as? String ?? "") }
         }
     }
 
     /// Waits until a page that was just started has come, or gives up.
-    static func ready(_ page: WebTab) async -> Bool {
+    static func ready(_ page: WebTab, unless stopped: () -> Bool = { false }) async -> Bool {
         for _ in 0..<100 {
+            if stopped() { return false }
             if page.failure != nil { return false }
             if !page.webView.isLoading, page.webView.url != nil { return true }
             try? await Task.sleep(nanoseconds: 250_000_000)
