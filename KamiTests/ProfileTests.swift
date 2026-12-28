@@ -214,12 +214,76 @@ final class PageWorkTests: XCTestCase {
         XCTAssertEqual(parts[0].size.width, 390 * fine, accuracy: 1, "coarser than the screen")
         XCTAssertFalse(made.cut)
         XCTAssertEqual(parts.reduce(0) { $0 + $1.size.height } / fine, 6000, accuracy: 6)
-        // The bar that stays while scrolling is there once: at the top.
-        XCTAssertEqual(colour(parts[0], y: 20), "blue")
+        // The bar that stays while scrolling is not part of the page.
+        XCTAssertEqual(colour(parts[0], y: 20), "red")
         XCTAssertEqual(colour(parts[0], y: 620), "red")
         XCTAssertEqual(colour(parts[parts.count - 1], y: 100), "green")
-        let bar = await js("getComputedStyle(document.querySelector('header')).visibility") as? String
-        XCTAssertEqual(bar, "visible")
+        let bar = await js("getComputedStyle(document.querySelector('header')).display") as? String
+        XCTAssertEqual(bar, "block")
+    }
+
+    /// Some sites have everything in one part that is fixed.
+    func testAPageInAFixedPartStays() async throws {
+        try await open("<div style='position:fixed;inset:0;overflow:auto;background:#f00'><p>All the words of this page</p></div>")
+        var parts: [UIImage] = []
+        _ = try await WholePage(page).photograph { _, data in parts.append(try XCTUnwrap(UIImage(data: data))) }
+        XCTAssertEqual(colour(parts[0], y: 300), "red")
+    }
+
+    func testSlowPicturesAreWaitedForAndFixedBarsLeftOut() async throws {
+        try await open("<p>first</p>")
+        page.load(URL(string: "http://localhost:8123/slow.html")!)
+        try await Task.sleep(nanoseconds: 1_000_000_000)
+        let ready = await WholePage.ready(page)
+        XCTAssertTrue(ready)
+        let (data, missing) = try await WholePage(page).archive()
+        XCTAssertEqual(missing, 0)
+        let kept = try XCTUnwrap(KeptArchive(data)).addresses.compactMap { URL(string: $0)?.lastPathComponent }
+        for name in ["wide.png", "late.png", "other.png"] { XCTAssertTrue(kept.contains(name), "\(name) is not in \(kept)") }
+        // The page being read has its bars again.
+        let there = await js("['menu', 'app', 'ask'].map(n => getComputedStyle(document.getElementById(n)).display).join()") as? String
+        XCTAssertEqual(there, "block,block,block")
+
+        let reader = FullViewer.reader(selectors: [:]), address = page.webView.url!
+        window.rootViewController!.view.addSubview(reader)
+        await KeptSeal.close(reader, archive: data, page: address)
+        reader.load(data, mimeType: "application/x-webarchive", characterEncodingName: "utf-8", baseURL: address)
+        try await Task.sleep(nanoseconds: 2_000_000_000)
+        let shown = await pictures(in: reader)
+        XCTAssertEqual(Set(shown.keys), ["stand", "slow", "after"])
+        for (name, width) in shown { XCTAssertGreaterThan(width, 1, "\(name) does not show") }
+        let bars: String? = await withCheckedContinuation { done in
+            reader.evaluateJavaScript("['menu', 'app', 'ask'].map(n => getComputedStyle(document.getElementById(n)).display).join()", in: nil, in: .kami) {
+                done.resume(returning: (try? $0.get()) as? String)
+            }
+        }
+        XCTAssertEqual(bars, "none,none,none")
+    }
+
+    func testWhatIsTakenOffAShelfCanComeBack() throws {
+        folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let vault = Vault(folder: folder), shelf = Shelf<KeptFile>(vault)
+        let files = ["c", "b", "a"].map { KeptFile(name: $0) }
+        for file in files { try vault.write(Data("x".utf8), as: file.file); try shelf.add(file) }
+        XCTAssertEqual(shelf.items.map(\.name), ["a", "b", "c"])
+        let back = shelf.remove([files[2], files[1]])
+        XCTAssertEqual(shelf.items.map(\.name), ["c"])
+        XCTAssertEqual(Shelf<KeptFile>(Vault(folder: folder.appendingPathComponent("none"))).items.count, 0)
+        try shelf.add(KeptFile(name: "new"))
+        back()
+        XCTAssertEqual(shelf.items.map(\.name), ["new", "a", "b", "c"])
+        shelf.forget([files[1]])
+        XCTAssertTrue(vault.holds(files[1].file), "what came back must keep its file")
+        _ = shelf.remove([files[1]])
+        shelf.forget([files[1]])
+        XCTAssertFalse(vault.holds(files[1].file))
+        // Closed before the time was up: gone at the next start, and nothing else with it.
+        _ = shelf.remove([files[0]])
+        XCTAssertTrue(vault.holds(files[0].file))
+        let next = Shelf<KeptFile>(vault)
+        XCTAssertFalse(vault.holds(files[0].file))
+        XCTAssertTrue(vault.holds(files[2].file))
+        XCTAssertEqual(next.items.map(\.name), ["new", "a"])
     }
 
     /// The colour in the middle, `y` points down, of a picture of a page 390 points wide.

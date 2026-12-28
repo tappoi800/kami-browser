@@ -45,25 +45,39 @@ final class WholePage {
 
     private func go(to y: CGFloat) { scroll.setContentOffset(CGPoint(x: scroll.contentOffset.x, y: y - scroll.adjustedContentInset.top), animated: false) }
 
-    /// Walks down once, so that pictures that load on the way are there.
+    /// Walks down at least twice, and waits on each screen until its pictures are there. The second round finds what
+    /// came up behind the first.
     private func wakePictures(_ share: Double) async throws {
-        await js(PageScript.wakePictures)
-        let step = view.bounds.height * 0.9
-        var y: CGFloat = 0
-        while y < height {
-            go(to: y)
-            progress(share * Double(y / max(height, 1)))
-            try await pause(0.18)
-            y += step
+        await js(PageScript.pictures)
+        let step = view.bounds.height * 0.9, end = Date().addingTimeInterval(100)
+        var before = -1
+        for round in 0..<3 {
+            var y: CGFloat = 0
+            while y < height {
+                go(to: y)
+                progress(share * (round == 0 ? 0.7 * Double(y / max(height, 1)) : 0.7 + 0.1 * Double(round)))
+                try await pause(round == 0 ? 0.25 : 0.12)
+                try await waitForPictures("here()", seconds: 1.5, end: end)
+                // What the page's own script has not put in by now, it hardly will.
+                _ = await number("__kamiPictures.fill(true)")
+                try await waitForPictures("here()", seconds: 4, end: end)
+                y += step
+            }
+            // A moment for what the last screen brings along.
+            try await pause(0.5)
+            let sign = await number("__kamiPictures.sign()"), left = await number("__kamiPictures.left()")
+            if round > 0, sign == before, left == 0 { break }
+            before = sign
         }
+        _ = await number("__kamiPictures.fill(false)")
         // Some come long after the page says that it is there.
-        let until = Date().addingTimeInterval(12)
-        while Date() < until {
-            let loading = view.isLoading, waiting = await number(PageScript.picturesOnTheWay)
-            guard loading || waiting > 0 else { break }
-            try await pause(0.2)
-        }
+        try await waitForPictures("left()", seconds: 15, end: .distantFuture)
         try await pause(0.3)
+    }
+
+    private func waitForPictures(_ which: String, seconds: Double, end: Date) async throws {
+        let until = min(end, Date().addingTimeInterval(seconds))
+        while Date() < until, await number("__kamiPictures." + which) > 0 { try await pause(0.15) }
     }
 
     private func working<T>(_ body: () async throws -> T) async throws -> T {
@@ -86,12 +100,16 @@ final class WholePage {
         defer { scroll.contentInsetAdjustmentBehavior = room }
         return try await working {
             try await wakePictures(0.4)
+            go(to: 0)
+            try await pause(0.2)
+            defer { view.evaluateJavaScript(PageScript.releaseBars, in: nil, in: .kami) { _ in } }
+            await js(PageScript.holdBars(first: true))
+            try await pause(0.2)
             let screen = view.bounds.size
             guard screen.height > 0, scroll.contentSize.height > 0 else { throw Trouble.empty }
             let total = height, cut = scroll.contentSize.height > total + 1
             let count = Int(ceil(total / screen.height))
-            var parts = 0, first = true
-            defer { if !first { view.evaluateJavaScript(PageScript.releaseBars, in: nil, in: .kami) { _ in } } }
+            var parts = 0
             for start in stride(from: 0, to: count, by: Self.screensPerPart) {
                 let top = CGFloat(start) * screen.height
                 let bottom = min(total, CGFloat(start + Self.screensPerPart) * screen.height)
@@ -107,15 +125,13 @@ final class WholePage {
                     // The last screen lies against the end of the page.
                     let y = max(0, min(CGFloat(i) * screen.height, total - screen.height))
                     go(to: y)
-                    try await pause(0.22)
+                    try await pause(0.15)
+                    await js(PageScript.holdBars(first: false))
+                    try await pause(0.12)
                     if let piece = try await shot().cgImage {
                         // A canvas counts from its bottom.
                         let height = screen.height * fine
                         canvas.draw(piece, in: CGRect(x: 0, y: CGFloat(tall) - (y - top) * fine - height, width: CGFloat(wide), height: height))
-                    }
-                    if first {
-                        first = false
-                        await js(PageScript.holdBars)
                     }
                     progress(0.4 + 0.6 * Double(i + 1) / Double(count))
                 }
@@ -143,13 +159,18 @@ final class WholePage {
         try await working {
             try await wakePictures(0.9)
             go(to: 0)
+            try await pause(0.2)
+            defer { view.evaluateJavaScript(PageScript.releaseBars, in: nil, in: .kami) { _ in } }
+            await js(PageScript.holdBars(first: true))
             let found = await settled()
             let raw: Data = try await withCheckedThrowingContinuation { done in
                 view.createWebArchiveData { done.resume(with: $0) }
             }
             guard var archive = KeptArchive(raw) else { return (raw, found.seen.count) }
-            let lacking = found.all.filter { !archive.addresses.contains($0) }
-            if !lacking.isEmpty, let url = view.url {
+            // Twice: some servers do not answer the first time.
+            for _ in 0..<2 {
+                let lacking = found.all.filter { !archive.addresses.contains($0) }
+                guard !lacking.isEmpty, let url = view.url else { break }
                 let cookies = await view.configuration.websiteDataStore.httpCookieStore.allCookies()
                 archive.add(await PartFetcher.fetch(lacking, page: url, agent: await agent(), cookies: cookies))
                 if stopped { throw Trouble.stopped }

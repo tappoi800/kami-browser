@@ -33,7 +33,7 @@ final class Toast {
     private var run: (() -> Void)?
 
     /// How long a notice with something to press stays. The UI tests ask for more: a slow Mac needs many seconds for one look at the screen.
-    private static let actionStays = ProcessInfo.processInfo.environment["KAMI_NOTICE_SECONDS"].flatMap(Double.init) ?? 5.5
+    static let actionStays = ProcessInfo.processInfo.environment["KAMI_NOTICE_SECONDS"].flatMap(Double.init) ?? 5.5
 
     func show(_ notice: Browser.Notice, in scene: UIWindowScene?) {
         guard let scene else { return }
