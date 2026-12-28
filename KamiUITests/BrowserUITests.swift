@@ -1,0 +1,193 @@
+import XCTest
+
+/// Uses the pages in `site`, served on port 8123 by CI. "localhost" and "127.0.0.1" stand for two different sites.
+final class BrowserUITests: XCTestCase {
+    private var app: XCUIApplication!
+
+    override func setUp() {
+        continueAfterFailure = false
+        app = XCUIApplication()
+        app.launchArguments = ["-fresh"]
+        app.launchEnvironment["KAMI_OPEN"] = "http://localhost:8123/index.html"
+        app.launch()
+        XCTAssertTrue(app.webViews.staticTexts["テストの入口"].waitForExistence(timeout: 40), "the first page did not open")
+    }
+
+    private func shot(_ name: String) {
+        Thread.sleep(forTimeInterval: 0.7)
+        let folder = URL(fileURLWithPath: "/tmp/kami-shots")
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try? XCUIScreen.main.screenshot().pngRepresentation.write(to: folder.appendingPathComponent(name + ".png"))
+    }
+
+    private func link(_ name: String) -> XCUIElement { app.webViews.links[name].firstMatch }
+    private func see(_ text: String, _ timeout: TimeInterval = 10) -> Bool { app.webViews.staticTexts[text].waitForExistence(timeout: timeout) }
+
+    private func notice(_ text: String, file: StaticString = #filePath, line: UInt = #line) {
+        let label = app.staticTexts.matching(NSPredicate(format: "identifier == 'notice' AND label CONTAINS %@", text)).firstMatch
+        XCTAssertTrue(label.waitForExistence(timeout: 6), "no notice: \(text)", file: file, line: line)
+    }
+
+    private func openBehind(_ name: String) {
+        link(name).press(forDuration: 1)
+        let item = app.buttons["新規タブで開く"]
+        XCTAssertTrue(item.waitForExistence(timeout: 5))
+        item.tap()
+        notice("裏で開きました")
+    }
+
+    func testTabsAndGroups() {
+        shot("1-page")
+        link("一番目").press(forDuration: 1)
+        XCTAssertTrue(app.buttons["新規タブで開く"].waitForExistence(timeout: 5))
+        shot("2-link-menu")
+        app.buttons["新規タブで開く"].tap()
+        notice("裏で開きました")
+        openBehind("二番目")
+        openBehind("三番目")
+        Thread.sleep(forTimeInterval: 2)
+        app.buttons["タブ一覧"].tap()
+        XCTAssertTrue(app.staticTexts["タブ 4"].waitForExistence(timeout: 5))
+        XCTAssertEqual(app.buttons.matching(identifier: "tab").allElementsBoundByIndex.map(\.label),
+                       ["テストの入口", "一番目のページ", "二番目のページ", "三番目のページ"])
+        shot("3-tabs")
+
+        // Drag the last tab onto the first one's place.
+        let tabs = app.buttons.matching(identifier: "tab")
+        let first = tabs.element(boundBy: 0).coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 0.4))
+        tabs.element(boundBy: 3).coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 0.8, thenDragTo: first)
+        Thread.sleep(forTimeInterval: 1)
+        XCTAssertEqual(tabs.allElementsBoundByIndex.map(\.label), ["三番目のページ", "テストの入口", "一番目のページ", "二番目のページ"])
+
+        app.buttons["たたむ"].tap()
+        XCTAssertTrue(app.buttons["stack"].waitForExistence(timeout: 4))
+        shot("4-folded")
+        app.buttons["stack"].tap()
+        XCTAssertTrue(app.buttons["たたむ"].waitForExistence(timeout: 4))
+
+        app.buttons["グループをフォルダに保存"].tap()
+        XCTAssertTrue(app.staticTexts["グループの保存先"].waitForExistence(timeout: 4))
+        shot("5-save-group")
+        app.buttons["新規作成"].tap()
+        notice("に保存しました")
+
+        // Pull the list down to close it.
+        app.staticTexts["tab-count"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.95)))
+        XCTAssertTrue(app.staticTexts["tab-count"].waitForNonExistence(timeout: 5))
+
+        app.buttons["ブックマーク一覧"].tap()
+        XCTAssertTrue(app.navigationBars["ブックマーク"].waitForExistence(timeout: 5))
+        shot("6-bookmarks")
+        app.staticTexts["三番目のページ"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["全部開く（4）"].waitForExistence(timeout: 5))
+        shot("7-folder")
+        app.buttons["全部開く（4）"].tap()
+        XCTAssertTrue(see("三番目のページ"))
+        XCTAssertEqual(app.buttons["タブ一覧"].value as? String, "8")
+    }
+
+    func testBackReturnsToTheOpener() {
+        link("一番目").press(forDuration: 1)
+        app.buttons["開いてすぐ移動"].tap()
+        XCTAssertTrue(see("一番目のページ"))
+        app.buttons["戻る"].tap()
+        XCTAssertTrue(see("テストの入口"))
+        link("二番目").tap()
+        XCTAssertTrue(see("二番目のページ"))
+        app.buttons["戻る"].tap()
+        XCTAssertTrue(see("テストの入口"))
+        XCTAssertEqual(app.buttons["タブ一覧"].value as? String, "2")
+    }
+
+    func testMovesThatWereNotMeantAreStopped() {
+        // A transparent advert over a link.
+        let hidden = app.webViews.links["隠された記事"].firstMatch
+        hidden.tap()
+        notice("透明な広告を止めました")
+        shot("8-veil")
+        XCTAssertTrue(app.webViews.staticTexts["テストの入口"].exists)
+        app.webViews.links["隠された記事"].firstMatch.tap()
+        XCTAssertTrue(see("一番目のページ"), "the second press did not reach the link")
+        app.buttons["戻る"].tap()
+        XCTAssertTrue(see("テストの入口"))
+
+        app.webViews.buttons["別タブの広告"].tap()
+        notice("別サイトのタブを止めました")
+        XCTAssertEqual(app.buttons["タブ一覧"].value as? String, "1")
+
+        link("アプリへ").tap()
+        notice("アプリへの移動を止めました")
+
+        app.webViews.buttons["あとで勝手に移動"].tap()
+        Thread.sleep(forTimeInterval: 4)
+        XCTAssertTrue(app.webViews.staticTexts["テストの入口"].exists, "the page moved by itself")
+
+        // An ordinary link to another site works; with the strong block it does not.
+        app.buttons["移動ブロック"].tap()
+        notice("強いブロック")
+        link("外のサイト").tap()
+        notice("別サイトへの移動を止めました")
+        app.buttons["移動ブロック"].tap()
+        notice("普段のブロック")
+        link("外のサイト").tap()
+        XCTAssertTrue(see("外のページ"))
+    }
+
+    func testBookmarkAndSearchAndBars() {
+        app.buttons["ブックマークに追加"].tap()
+        XCTAssertTrue(app.staticTexts["ブックマークの追加先"].waitForExistence(timeout: 5))
+        shot("9-bookmark")
+        app.buttons["完了"].firstMatch.tap()
+        notice("あとで整理 に入れました")
+
+        app.webViews.firstMatch.swipeUp()
+        shot("10-bars-hidden")
+        XCTAssertFalse(app.buttons["タブ一覧"].isHittable)
+        app.webViews.firstMatch.swipeDown()
+        app.webViews.firstMatch.swipeDown()
+        XCTAssertTrue(app.buttons["タブ一覧"].isHittable)
+
+        app.buttons["新しいタブで検索"].tap()
+        let field = app.textFields["search-field"]
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        shot("11-search")
+        field.typeText("localhost:8123/two.html\n")
+        XCTAssertTrue(see("二番目のページ"))
+        XCTAssertEqual(app.buttons["タブ一覧"].value as? String, "2")
+
+        app.buttons["このページの操作"].tap()
+        XCTAssertTrue(app.buttons["再読み込み"].waitForExistence(timeout: 5))
+        shot("12-page-menu")
+    }
+
+    func testStrokesOnTheBottomBar() {
+        openBehind("一番目")
+        let bar = app.buttons["タブ一覧"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        bar.press(forDuration: 0.05, thenDragTo: bar.withOffset(CGVector(dx: -130, dy: 0)))
+        XCTAssertTrue(see("一番目のページ"))
+        bar.press(forDuration: 0.05, thenDragTo: bar.withOffset(CGVector(dx: 130, dy: 0)))
+        XCTAssertTrue(see("テストの入口"))
+        bar.press(forDuration: 0.05, thenDragTo: bar.withOffset(CGVector(dx: 0, dy: 45)))
+        XCTAssertTrue(app.buttons["全画面を終わる"].waitForExistence(timeout: 4))
+        XCTAssertFalse(app.buttons["タブ一覧"].isHittable)
+        shot("13-full-screen")
+        app.buttons["全画面を終わる"].tap()
+        Thread.sleep(forTimeInterval: 0.6)
+        XCTAssertTrue(app.buttons["タブ一覧"].isHittable)
+        bar.press(forDuration: 0.05, thenDragTo: bar.withOffset(CGVector(dx: 0, dy: -160)))
+        XCTAssertTrue(app.staticTexts["tab-count"].waitForExistence(timeout: 5))
+    }
+
+    func testTabsComeBackAfterRestart() {
+        openBehind("一番目")
+        XCUIDevice.shared.press(.home)
+        Thread.sleep(forTimeInterval: 2)
+        app.terminate()
+        app.launchArguments = ["-keep"]
+        app.launchEnvironment = [:]
+        app.launch()
+        XCTAssertTrue(see("テストの入口", 30))
+        XCTAssertEqual(app.buttons["タブ一覧"].value as? String, "2")
+    }
+}
