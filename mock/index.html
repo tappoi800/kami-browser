@@ -52,11 +52,11 @@ article p{margin:0 0 18px}
 .slim #url{height:26px;border-radius:0;background:var(--bar)}.slim #url .h{height:26px;font-size:13px;color:var(--sub)}
 #over{position:absolute;inset:0;background:var(--pg);display:none;flex-direction:column}
 #over.show{display:flex}
-.hd{display:flex;align-items:center;gap:6px;padding:10px 12px 8px 18px;border-bottom:1px solid var(--line)}
+.hd{display:flex;align-items:center;gap:6px;padding:14px 12px 8px 18px;border-bottom:1px solid var(--line)}
 .hd h2{flex:1;font-size:20px;line-height:1.3;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .pill{height:44px;padding:0 16px;border-radius:22px;background:var(--bar);font-size:15px;font-weight:600;white-space:nowrap;flex:none}
 .pill.p{background:var(--ac);color:var(--on)}
-.sc{flex:1;overflow-y:auto;padding:16px 16px 40px;overscroll-behavior:contain}
+.sc{flex:1;overflow-y:auto;padding:16px 16px 40px;overscroll-behavior:none}
 .grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:22px 16px}
 .open{grid-column:1/-1;background:var(--bar);margin:0 -16px;padding:12px 16px 20px}
 .open header{display:flex;align-items:center;gap:8px;margin-bottom:10px}
@@ -75,6 +75,11 @@ article p{margin:0 0 18px}
 .x svg{width:26px;height:26px;padding:5px;border-radius:13px;background:#17181bcc;color:#fff}
 .stack .x{top:12px}
 .wait{position:absolute;right:6px;bottom:6px;background:var(--bar);color:var(--sub);font-size:13px;line-height:20px;border-radius:10px;padding:0 8px}
+.open.bef{box-shadow:0 -5px 0 var(--ac)}.open.aft{box-shadow:0 5px 0 var(--ac)}
+.ttl{flex:1;display:flex;align-items:center;gap:4px;min-height:44px}.ttl svg{flex:none;width:20px;height:20px}
+.fdn{display:flex;align-items:center;justify-content:center;gap:6px;width:100%;height:44px;margin-top:14px;border-radius:22px;background:var(--fld);box-shadow:0 0 0 1px var(--line);font-size:14px;font-weight:600}.fdn svg.i{width:18px;height:18px}
+.hd,.sheet{position:relative}.hd::before,.sheet::before{content:"";position:absolute;top:5px;left:50%;width:36px;height:4px;margin-left:-18px;border-radius:2px;background:var(--sub);opacity:.5}
+.pull{border-radius:20px 20px 0 0;box-shadow:0 0 30px #0005;overflow:hidden}.settle{transition:translate .18s ease-out}
 .fly{position:absolute;z-index:50;pointer-events:none;opacity:.92;transform:scale(1.05) rotate(-2deg)}
 .lift{opacity:.25}
 .join .card{box-shadow:0 0 0 4px var(--ac)}
@@ -92,9 +97,9 @@ i.mk{display:none;position:absolute;top:0;bottom:0;width:5px;border-radius:3px;b
 .dead{color:var(--ac)}
 .shade{position:absolute;inset:0;background:#0007;display:none;z-index:60}
 .shade.show{display:block}
-.sheet{position:absolute;inset:auto 0 0;background:var(--pg);border-radius:20px 20px 0 0;padding:14px 18px 26px;max-height:86%;overflow-y:auto}
+.sheet.sheet{position:absolute;inset:auto 0 0;background:var(--pg);border-radius:20px 20px 0 0;padding:14px 18px 26px;max-height:86%;overflow-y:auto;overscroll-behavior:none}
 .sheet h3,.dlg h3{font-size:17px;line-height:1.4;margin-bottom:6px}
-.dlg{position:absolute;left:20px;right:20px;top:50%;transform:translateY(-50%);background:var(--pg);border-radius:18px;padding:18px;max-height:88%;overflow-y:auto}
+.dlg{position:absolute;left:20px;right:20px;top:50%;transform:translateY(-50%);background:var(--pg);border-radius:18px;padding:18px;max-height:88%;overflow-y:auto;overscroll-behavior:none}
 .pop{position:absolute;width:236px;background:var(--pg);border-radius:14px;box-shadow:0 10px 40px #0006;overflow:hidden}
 .pop button{display:flex;align-items:center;gap:12px;width:100%;min-height:47px;padding:0 14px;border-bottom:1px solid var(--line);font-size:15px}
 .pop button:first-child{font-weight:700;min-height:54px}
@@ -129,7 +134,7 @@ input{font:inherit;font-size:16px;color:var(--ink);background:var(--bar);border:
 <script>
 {
 const $=i=>document.getElementById(i),esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
-const I={back:'<path d="M15 4l-8 8 8 8"/>',menu:'<path d="M4 7h16M4 12h16M4 17h16"/>',book:'<path d="M12 6c-2-2-5-2-8-2v14c3 0 6 0 8 2 2-2 5-2 8-2V4c-3 0-6 0-8 2zM12 6v14"/>',plus:'<path d="M12 5v14M5 12h14"/>',shield:'<path d="M12 3l7 3v5c0 5-3 8-7 10-4-2-7-5-7-10V6z"/>',mark:'<path d="M7 4h10v16l-5-4-5 4z"/>',share:'<path d="M12 15V3M8 7l4-4 4 4M6 11H5v10h14V11h-1"/>',dots:'<path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="3.4"/>',x:'<path d="M6 6l12 12M18 6L6 18"/>',ok:'<path d="M5 12l5 5 9-10"/>',tab:'<path d="M4 8h12v12H4zM8 8V4h12v12h-4"/>',go:'<path d="M5 12h14M13 6l6 6-6 6"/>',copy:'<path d="M9 9h11v11H9zM5 15H4V4h11v1"/>',find:'<circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5"/>',text:'<path d="M3 18l5-12 5 12M5 14h6M15 18l3-7 3 7M16 16h4"/>',lang:'<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c4 5 4 13 0 18M12 3c-4 5-4 13 0 18"/>',hide:'<path d="M3 12c4-7 14-7 18 0-4 7-14 7-18 0zM4 4l16 16"/>',cam:'<path d="M4 8h4l2-3h4l2 3h4v11H4z"/><circle cx="12" cy="13" r="3"/>',save:'<path d="M12 4v11M7 11l5 5 5-5M4 20h16"/>',app:'<path d="M14 4h6v6M20 4l-9 9M10 5H4v15h15v-6"/>',fold:'<path d="M3 6h7l2 2h9v11H3z"/>',list:'<path d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01"/>',grid:'<path d="M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z"/>',user:'<circle cx="12" cy="8" r="4"/><path d="M4 21c1-9 15-9 16 0"/>',two:'<path d="M4 4h16v16H4zM4 12h16"/>',time:'<circle cx="12" cy="12" r="9"/><path d="M12 7v5l4 2"/>',gear:'<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>',code:'<path d="M8 7l-5 5 5 5M16 7l5 5-5 5"/>',undo:'<path d="M9 7H4V2M4 7c4-5 16-5 16 5s-10 9-14 6"/>',tip:'<path d="M9 18h6M10 21h4M8 14c-4-4-1-11 4-11s8 7 4 11z"/>'};
+const I={back:'<path d="M15 4l-8 8 8 8"/>',menu:'<path d="M4 7h16M4 12h16M4 17h16"/>',book:'<path d="M12 6c-2-2-5-2-8-2v14c3 0 6 0 8 2 2-2 5-2 8-2V4c-3 0-6 0-8 2zM12 6v14"/>',plus:'<path d="M12 5v14M5 12h14"/>',shield:'<path d="M12 3l7 3v5c0 5-3 8-7 10-4-2-7-5-7-10V6z"/>',mark:'<path d="M7 4h10v16l-5-4-5 4z"/>',share:'<path d="M12 15V3M8 7l4-4 4 4M6 11H5v10h14V11h-1"/>',dots:'<path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="3.4"/>',x:'<path d="M6 6l12 12M18 6L6 18"/>',ok:'<path d="M5 12l5 5 9-10"/>',up:'<path d="M5 15l7-7 7 7"/>',tab:'<path d="M4 8h12v12H4zM8 8V4h12v12h-4"/>',go:'<path d="M5 12h14M13 6l6 6-6 6"/>',copy:'<path d="M9 9h11v11H9zM5 15H4V4h11v1"/>',find:'<circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5"/>',text:'<path d="M3 18l5-12 5 12M5 14h6M15 18l3-7 3 7M16 16h4"/>',lang:'<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c4 5 4 13 0 18M12 3c-4 5-4 13 0 18"/>',hide:'<path d="M3 12c4-7 14-7 18 0-4 7-14 7-18 0zM4 4l16 16"/>',cam:'<path d="M4 8h4l2-3h4l2 3h4v11H4z"/><circle cx="12" cy="13" r="3"/>',save:'<path d="M12 4v11M7 11l5 5 5-5M4 20h16"/>',app:'<path d="M14 4h6v6M20 4l-9 9M10 5H4v15h15v-6"/>',fold:'<path d="M3 6h7l2 2h9v11H3z"/>',list:'<path d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01"/>',grid:'<path d="M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z"/>',user:'<circle cx="12" cy="8" r="4"/><path d="M4 21c1-9 15-9 16 0"/>',two:'<path d="M4 4h16v16H4zM4 12h16"/>',time:'<circle cx="12" cy="12" r="9"/><path d="M12 7v5l4 2"/>',gear:'<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>',code:'<path d="M8 7l-5 5 5 5M16 7l5 5-5 5"/>',undo:'<path d="M9 7H4V2M4 7c4-5 16-5 16 5s-10 9-14 6"/>',tip:'<path d="M9 18h6M10 21h4M8 14c-4-4-1-11 4-11s8 7 4 11z"/>'};
 const ic=n=>`<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${I[n]}</svg>`;
 const A={
 ear:['#f4b6a3','<circle cx="118" cy="66" r="34" fill="#fff"/><path d="M112 86h20v58q0 10-10 10t-10-10z" fill="#f2efe9"/><circle cx="106" cy="66" r="15" fill="#3b3f49"/><circle cx="206" cy="78" r="34" fill="#e6e1d8"/><path d="M192 98h20v52q0 10-10 10t-10-10z" fill="#d8d2c7"/><circle cx="218" cy="78" r="15" fill="#3b3f49"/>'],
@@ -157,7 +162,7 @@ old:{h:'mukashi-key.example',s:'むかしの鍵盤',t:'自作キーボード入�
 ad:{h:'kinkyu-prize.example',s:'当選おめでとう',t:'あなたが選ばれました',k:'srch',b:['これが、広告で飛ばされる先の例です。戻るを押すと元のページに帰れます。'],l:[]}};
 const pg=k=>k[0]=='?'?{h:'kensaku.example',s:'検索',t:k.slice(1)+' の検索結果',k:'srch',b:['見本なので、結果はいつも同じです。'],l:['ear','sky','cafe','pad','mt']}:P[k];
 const first=()=>{let n=1;const T=(p,o={})=>({id:n++,hist:[p],hi:0,op:0,wait:0,strong:0,...o}),G=(name,t)=>({id:n++,name,tabs:t});
-const e=T('ear'),q=T('pad');return{size:16,view:'page',folder:0,cards:1,engine:'標準',ex:0,last:0,cur:e.id,closed:[],
+const e=T('ear'),q=T('pad');return{size:16,view:'page',folder:0,cards:1,engine:'標準',ex:0,fold:0,last:0,cur:e.id,closed:[],
 groups:[G('',[T('sky')]),G('',[q,T('combo',{op:q.id}),T('stick',{op:q.id})]),G('',[e,T('anc',{op:e.id})]),G('',[T('cafe')])],
 folders:[{id:1,name:'あとで整理'},{id:2,name:'毎朝見る'},{id:3,name:'買いもの'},{id:4,name:'道具'}],
 marks:[{id:101,p:'sky',f:[2]},{id:102,p:'cafe',f:[2]},{id:103,p:'pad',f:[2]},{id:104,p:'mid',f:[3,4]},{id:105,p:'old',f:[4]},{id:106,p:'mt',f:[1]}],n:1000}};
@@ -165,7 +170,7 @@ let S=first();
 const inF=f=>{const x=m=>{const k=(f.o||[]).indexOf(m.id);return k<0?1e9:k};return S.marks.filter(m=>m.f.includes(f.id)).sort((a,b)=>x(a)-x(b)||0)};
 const all=()=>S.groups.flatMap(g=>g.tabs),tab=i=>all().find(t=>t.id==i),gof=i=>S.groups.find(g=>g.tabs.some(t=>t.id==i)),now=()=>tab(S.cur),key=t=>t.hist[t.hi],P1=t=>pg(key(t)),gname=g=>g.name||P1(g.tabs[0]).t;
 const mk=(p,o={})=>({id:S.n++,hist:[p],hi:0,op:0,wait:0,strong:0,...o});
-function go(i){if(i!=S.cur){S.last=0;S.cur=i}const t=now();t.wait=0;S.view='page';S.ex=0;draw(1)}
+function go(i){if(i!=S.cur){S.last=0;S.cur=i}const t=now();t.wait=0;S.view='page';S.ex=S.fold=0;draw(1)}
 function nextTo(p,o){const g=gof(S.cur),at=x=>g.tabs.findIndex(t=>t.id==x);let k=at(S.cur);const l=at(S.last);if(l>k)k=l;const t=mk(p,{op:S.cur,wait:1,...o});g.tabs.splice(k+1,0,t);S.last=t.id;return t}
 function atEnd(p){const t=mk(p,{op:S.cur});S.groups.push({id:S.n++,name:'',tabs:[t]});go(t.id)}
 function visit(p){const t=now();t.hist=t.hist.slice(0,t.hi+1).concat(p);t.hi++;draw(1)}
@@ -176,9 +181,10 @@ function closeTab(i){const g=gof(i),k=g.tabs.findIndex(t=>t.id==i),t=g.tabs[k],c
 function closeGroup(i){const k=S.groups.findIndex(g=>g.id==i),g=S.groups[k],id=S.n++;S.closed.unshift({id,name:gname(g),ps:g.tabs.map(key)});S.groups.splice(k,1);clean();draw();say(g.tabs.length>1?'グループを閉じました':'タブを閉じました','元に戻す',()=>revive(id))}
 function revive(i){const c=S.closed.find(x=>x.id==i);if(!c)return;S.closed=S.closed.filter(x=>x!=c);openAll(c.name,c.ps)}
 function openAll(name,ps){const ts=ps.map((p,k)=>mk(p,{wait:k?1:0}));ts.forEach((t,k)=>{if(k)t.op=ts[0].id});ts[0].op=S.cur;S.groups.push({id:S.n++,name:ps.length>1?name:'',tabs:ts});shut();go(ts[0].id);if(ps.length>1)say(`${ps.length}個を1つのグループで開きました`,'一覧',()=>{S.view='tabs';draw()})}
-function keep(g,mode){const nm=gname(g);let f=S.folders.find(x=>x.name==nm);if(f&&!mode)return dlg(`<h3>同じ名前のフォルダがあります</h3><p class="note">${esc(nm)}</p><div class="acts"><button class="pill p" data-a="keep" data-i="${g.id}" data-m="over">上書き</button><button class="pill" data-a="keep" data-i="${g.id}" data-m="new">新しく作る</button></div>`);
-if(f&&mode=='over'){S.marks.forEach(m=>m.f=m.f.filter(x=>x!=f.id));S.marks=S.marks.filter(m=>m.f.length)}else{f={id:S.n++,name:mode=='new'?nm+' 2':nm};S.folders.push(f)}
-f.o=g.tabs.map(t=>{let m=S.marks.find(x=>x.p==key(t));if(!m){m={id:S.n++,p:key(t),f:[]};S.marks.push(m)}if(!m.f.includes(f.id))m.f.push(f.id);return m.id});shut();draw();say('グループをフォルダに保存しました','タブも閉じる',()=>closeGroup(g.id))}
+function keep(g){const save=f=>{const ids=g.tabs.map(t=>{let m=S.marks.find(x=>x.p==key(t));if(!m){m={id:S.n++,p:key(t),f:[]};S.marks.push(m)}return m});f.o=[...new Set([...inF(f).map(m=>m.id),...ids.map(m=>m.id)])];ids.forEach(m=>m.f.includes(f.id)||m.f.push(f.id));shut();draw();say(`「${f.name}」に保存しました`,'タブも閉じる',()=>closeGroup(g.id))};
+dlg(`<h3>グループの保存先</h3><p class="note">${g.tabs.length}個のタブを、並び順のまま入れます。</p><form id="kf" style="display:flex;gap:8px;margin:12px 0 8px"><input id="kn" value="${esc(gname(g))}" aria-label="新しいフォルダの名前" autocomplete="off"><button class="pill p">新規作成</button></form>${S.folders.map(f=>`<button class="row" data-k="${f.id}">${ic('fold')}<span class="g">${esc(f.name)}<small>${inF(f).length}件</small></span></button>`).join('')}<div class="acts"><button class="pill" data-a="shut">やめる</button></div>`);
+$('shade').querySelectorAll('[data-k]').forEach(b=>b.onclick=()=>save(S.folders.find(f=>f.id==b.dataset.k)));
+$('kf').onsubmit=e=>{e.preventDefault();const v=$('kn').value.trim();if(!v)return;let n=v,i=2;while(S.folders.some(f=>f.name==n))n=v+' '+i++;const f={id:S.n++,name:n};S.folders.push(f);save(f)}}
 let tt;function say(m,b,f){const e=$('toast');e.innerHTML=`<span>${esc(m)}</span>`+(b?`<button>${esc(b)}</button>`:'');e.classList.add('show');if(b)e.querySelector('button').onclick=()=>{e.classList.remove('show');f()};clearTimeout(tt);tt=setTimeout(()=>e.classList.remove('show'),b?6000:2600)}
 const soon=()=>{shut();say('この見本では、まだ動きません')};
 let onShut=null;function shut(){$('shade').classList.remove('show');const f=onShut;onShut=null;if(f)f()}
@@ -194,9 +200,9 @@ const mkd=S.marks.some(m=>m.p==key(t));
 $('top').innerHTML=`<div id="url"><button class="b shield ${t.strong?'on':''}" data-a="shield" aria-pressed="${!!t.strong}" aria-label="移動ブロック">${ic('shield')}</button><button class="h" data-a="url">${p.h}</button><button class="b" data-a="mark" aria-label="ブックマークに追加"${mkd?' style="color:var(--ac)"':''}>${ic('mark')}</button><button class="b" data-a="soon" aria-label="共有">${ic('share')}</button></div><button class="b" data-a="pmenu" aria-label="このページの操作">${ic('dots')}</button>`;
 $('bot').innerHTML=`<button data-a="back" data-h="back" aria-label="戻る" ${canBack()?'':'disabled'}>${ic('back')}</button><button data-a="menu" aria-label="メニュー">${ic('menu')}</button><button data-a="tabs" aria-label="タブ一覧"><span class="cnt">${all().length}</span></button><button data-a="books" aria-label="ブックマーク一覧">${ic('book')}</button><button class="plus" data-a="plus" data-h="plus" aria-label="新しいタブで検索">${ic('plus')}</button>`}
 const face=t=>{const p=P1(t);return`<span class="card"><span class="pic">${art(p.k)}</span><span class="t">${esc(p.t)}</span>${t.wait?'<span class="wait">未読み込み</span>':''}</span>`};
-function drawTabs(){const cg=gof(S.cur);$('over').innerHTML=`<div class="hd"><h2>タブ ${all().length}</h2><button class="pill p" data-a="page">完了</button></div><div class="sc"><div class="grid">${S.groups.map(g=>{const m=g.tabs.length>1,o=m&&(g==cg||g.id==S.ex);
-if(o)return`<div class="open" data-g="${g.id}"><header><b>${esc(gname(g))}</b><button class="b" data-a="keep" data-i="${g.id}" aria-label="フォルダに保存">${ic('fold')}</button><button class="b" data-a="cg" data-i="${g.id}" aria-label="グループを閉じる">${ic('x')}</button></header><div class="grid">${g.tabs.map(t=>`<div class="cell ${t.id==S.cur?'now':''}" data-t="${t.id}"><button style="width:100%" data-a="open" data-h="tab" data-i="${t.id}">${face(t)}</button><button class="x" data-a="ct" data-i="${t.id}" aria-label="閉じる">${ic('x')}</button><i class="mk"></i></div>`).join('')}</div></div>`;
-const t=g.tabs[0];return`<div class="cell ${m?'stack':''} ${t.id==S.cur?'now':''}" data-s="${g.id}"><button style="width:100%" data-a="${m?'ex':'open'}" data-h="stack" data-i="${m?g.id:t.id}">${face(t)}</button>${m?`<span class="num">${g.tabs.length}</span>`:''}<button class="x" data-a="cg" data-i="${g.id}" aria-label="閉じる">${ic('x')}</button><i class="mk"></i></div>`}).join('')}</div></div>`}
+function drawTabs(){const cg=gof(S.cur);$('over').innerHTML=`<div class="hd"><h2>タブ ${all().length}</h2><button class="pill p" data-a="page">完了</button></div><div class="sc"><div class="grid">${S.groups.map(g=>{const m=g.tabs.length>1,o=m&&(g==cg?!S.fold:g.id==S.ex);
+if(o)return`<div class="open" data-g="${g.id}"><header><button class="ttl" data-a="fd" data-i="${g.id}" aria-expanded="true" aria-label="${esc(gname(g))}をたたむ"><b>${esc(gname(g))}</b>${ic('up')}</button><button class="b" data-a="keep" data-i="${g.id}" aria-label="フォルダに保存">${ic('fold')}</button><button class="b" data-a="cg" data-i="${g.id}" aria-label="グループを閉じる">${ic('x')}</button></header><div class="grid">${g.tabs.map(t=>`<div class="cell ${t.id==S.cur?'now':''}" data-t="${t.id}"><button style="width:100%" data-a="open" data-h="tab" data-i="${t.id}">${face(t)}</button><button class="x" data-a="ct" data-i="${t.id}" aria-label="閉じる">${ic('x')}</button><i class="mk"></i></div>`).join('')}</div><button class="fdn" data-a="fd" data-i="${g.id}">${ic('up')}たたむ</button></div>`;
+const t=g.tabs[0];return`<div class="cell ${m?'stack':''} ${g==cg?'now':''}" data-s="${g.id}"><button style="width:100%" data-a="${m?'ex':'open'}" data-h="stack" data-i="${m?g.id:t.id}">${face(t)}</button>${m?`<span class="num">${g.tabs.length}</span>`:''}<button class="x" data-a="cg" data-i="${g.id}" aria-label="閉じる">${ic('x')}</button><i class="mk"></i></div>`}).join('')}</div></div>`}
 function drawBooks(){const f=S.folders.find(x=>x.id==S.folder);if(!f){$('over').innerHTML=`<div class="hd"><h2>ブックマーク</h2><button class="pill p" data-a="page">完了</button></div><div class="sc">${S.folders.map(f=>{const c=S.marks.filter(m=>m.f.includes(f.id)).length;return`<button class="row" data-a="folder" data-i="${f.id}">${ic('fold')}<span class="g">${esc(f.name)}<small>${c}件</small></span></button>`}).join('')}<p class="note">フォルダを開くと、まとめて開くボタンがあります。</p></div>`;return}
 const ms=inF(f);
 $('over').innerHTML=`<div class="hd"><button class="b" style="margin-left:-12px" data-a="folder" data-i="0" aria-label="フォルダ一覧へ">${ic('back')}</button><h2>${esc(f.name)}</h2><button class="b" data-a="cards" aria-label="${S.cards?'リスト表示にする':'カード表示にする'}">${ic(S.cards?'list':'grid')}</button><button class="pill p" data-a="all" ${ms.length?'':'disabled'}>全部開く</button></div><div class="sc">${S.cards?`<div class="grid">${ms.map(m=>{const p=pg(m.p);return`<button class="cell" data-a="bm" data-h="bm" data-i="${m.id}"><span class="card"><span class="pic">${art(p.k)}</span><span class="t" style="padding-top:16px;height:58px">${esc(p.t)}</span>${icon(p,'s')}</span>${p.dead?'<small class="dead">閉鎖したサイト</small>':''}</button>`}).join('')}</div>`:ms.map(m=>{const p=pg(m.p);return`<button class="row" data-a="bm" data-h="bm" data-i="${m.id}">${icon(p)}<span class="g">${esc(p.t)}<small>${p.dead?'閉鎖したサイト、':''}${p.h}${m.f.length>1?`、${m.f.length}つのフォルダ`:''}</small></span></button>`}).join('')}${ms.length?'':'<p class="note">まだ何も入っていません。</p>'}</div>`}
@@ -211,13 +217,13 @@ box=i=>{m.f=m.f.includes(i)?m.f.filter(x=>x!=i):m.f.filter(x=>x!=1).concat(i);$(
 $('nf').onsubmit=e=>{e.preventDefault();const v=$('nn').value.trim();if(!v)return;const f={id:S.n++,name:v};S.folders.push(f);$('nn').value='';box(f.id)};
 onShut=()=>{if(!S.marks.includes(m))return;if(!m.f.length)m.f=[1];draw();say(m.f.map(i=>S.folders.find(f=>f.id==i).name).join('、')+' に入れました')}}
 let box;
-const tips=['記事の中のリンクを長押しして、「新規タブで開く」を3回。タブ一覧で並び順を見る。','別のタブに移ってから戻り、もう1つ開いて順番を比べる。','派生タブで「戻る」を押すと、元のタブに帰る。','タブ一覧で、長押ししたまま動かして並べ替える。重ねるとグループになる。','グループをフォルダに保存し、ブックマークから「全部開く」。','黄色い広告を押す。URL欄の盾をオンにして、別サイトのリンクも試す。','下に読み進めて、バーの隠れ方を見る。'];
+const tips=['記事の中のリンクを長押しして、「新規タブで開く」を3回。タブ一覧で並び順を見る。','別のタブに移ってから戻り、もう1つ開いて順番を比べる。','派生タブで「戻る」を押すと、元のタブに帰る。','タブ一覧で、長押ししたまま動かして並べ替える。カードがほぼ重なるまで重ねるとグループになる。','一覧やメニューを、いちばん上で下にスライドして閉じる。','グループを好きなフォルダに保存し、ブックマークから「全部開く」。','黄色い広告を押す。URL欄の盾をオンにして、別サイトのリンクも試す。','下に読み進めて、バーの隠れ方を見る。'];
 const act={
-back,tabs(){S.view='tabs';S.ex=0;draw();const o=$('over').querySelector('.sc'),e=o.querySelector('.now');if(e)o.scrollTop=Math.max(0,e.getBoundingClientRect().top-o.getBoundingClientRect().top-o.clientHeight/3)},books(){S.view='books';S.folder=0;draw()},page(){S.view='page';draw()},plus(){S.view='find';S.inGroup=0;draw()},url(){if($('app').classList.contains('slim'))$('app').classList.remove('slim');else act.plus()},soon,shut,
+back,tabs(){S.view='tabs';S.ex=S.fold=0;draw();const o=$('over').querySelector('.sc'),e=o.querySelector('.now');if(e)o.scrollTop=Math.max(0,e.getBoundingClientRect().top-o.getBoundingClientRect().top-o.clientHeight/3)},books(){S.view='books';S.folder=0;draw()},page(){S.view='page';draw()},plus(){S.view='find';S.inGroup=0;draw()},url(){if($('app').classList.contains('slim'))$('app').classList.remove('slim');else act.plus()},soon,shut,
 shield(){const t=now();t.strong=t.strong?0:1;drawPage();say(t.strong?'強いブロックをオン。このタブは同じサイトの中だけ動けます':'普段のブロックに戻しました')},
 link(d){const t=now(),p=pg(d.p);if(t.strong&&p.h!=P1(t).h)return say('別サイトへの移動を止めました','今回だけ開く',()=>visit(d.p));visit(d.p)},
 ad(){say('広告からの移動を止めました','開く',()=>visit('ad'))},
-open(d){go(+d.i)},ex(d){S.ex=+d.i;draw()},ct(d){closeTab(+d.i)},cg(d){closeGroup(+d.i)},keep(d){keep(S.groups.find(g=>g.id==d.i),d.m)},
+open(d){go(+d.i)},ex(d){if(gof(S.cur).id==d.i)S.fold=0;else S.ex=+d.i;draw()},fd(d){if(gof(S.cur).id==d.i)S.fold=1;if(S.ex==d.i)S.ex=0;draw();$('over').querySelector(`[data-s="${d.i}"]`)?.scrollIntoView({block:'nearest'})},ct(d){closeTab(+d.i)},cg(d){closeGroup(+d.i)},keep(d){keep(S.groups.find(g=>g.id==d.i))},
 folder(d){S.folder=+d.i;draw()},cards(){S.cards=S.cards?0:1;draw()},all(){const f=S.folders.find(x=>x.id==S.folder);openAll(f.name,inF(f).map(m=>m.p))},bm(d){atEnd(S.marks.find(m=>m.id==d.i).p)},
 eng(d){S.engine=d.i;const v=$('q').value;draw();$('q').value=v},pick(d){pick(d.p)},
 mark(){let m=S.marks.find(x=>x.p==key(now()));if(!m){m={id:S.n++,p:key(now()),f:[]};S.marks.push(m)}markBox(m);drawPage()},tick(d){box(+d.i)},unmark(d){S.marks=S.marks.filter(m=>m.id!=d.i);shut();draw();say('ブックマークを削除しました')},
@@ -247,11 +253,27 @@ app.addEventListener('pointermove',e=>{if(!H)return;const far=Math.hypot(e.clien
 if(!H.fly){H.cell.style.transform='';const c=H.cell.getBoundingClientRect();H.dx=H.clientX-c.left;H.dy=H.clientY-c.top;H.fly=H.cell.cloneNode(true);H.fly.classList.add('fly');H.fly.style.width=c.width+'px';app.append(H.fly);H.cell.classList.add('lift')}
 H.fly.style.left=e.clientX-r.left-H.dx+'px';H.fly.style.top=e.clientY-r.top-H.dy+'px';
 const sc=$('over').querySelector('.sc'),b=sc.getBoundingClientRect();if(e.clientY<b.top+50)sc.scrollTop-=9;else if(e.clientY>b.bottom-50)sc.scrollTop+=9;
-unmark();H.tg=null;const u=document.elementFromPoint(e.clientX,e.clientY),c=u&&(u.closest('[data-t],[data-s]')||u.closest('[data-g]'));if(!c||c==H.cell)return;H.tg=c;if(c.dataset.g){H.w='join';return}const q=c.getBoundingClientRect(),f=(e.clientX-q.left)/q.width,own=H.cell.dataset.t&&c.dataset.t&&gof(+H.cell.dataset.t)==gof(+c.dataset.t);H.w=own?(f<.5?'bef':'aft'):f<.26?'bef':f>.74?'aft':'join';c.classList.add(H.w)});
+unmark();aim(e.clientX-H.dx,e.clientY-H.dy)});
+// The dragged card takes the slot nearest to its centre. It joins another tab only when at least JOIN of its area covers that card.
+const JOIN=.7;
+function aim(x,y){H.tg=null;const me=H.cell,W=me.offsetWidth,ht=me.querySelector('.card').offsetHeight;y+=me.offsetHeight-ht;const cx=x+W/2,cy=y+ht/2,box=e=>e.getBoundingClientRect(),inside=q=>cx>=q.left&&cx<=q.right&&cy>=q.top&&cy<=q.bottom;
+const zone=[...$('over').querySelectorAll('.open')].find(o=>inside(box(o))),L=[...(zone?zone.querySelectorAll('[data-t]'):$('over').querySelectorAll('[data-s],.open'))];
+let c=null,best=1e9;for(const e of L){const q=box(e),d=Math.hypot(Math.max(q.left-cx,0,cx-q.right),Math.max(q.top-cy,0,cy-q.bottom));if(d<best){best=d;c=e}}
+if(!c||c==me)return;const same=c.parentNode==me.parentNode,open=c.classList.contains('open');H.tg=c;
+if(!open&&!(zone&&same)){const q=box(c.querySelector('.card')),ox=Math.min(x+W,q.right)-Math.max(x,q.left),oy=Math.min(y+ht,q.bottom)-Math.max(y,q.top);if(ox>0&&oy>0&&ox*oy>=JOIN*W*ht){H.w='join';c.classList.add('join');return}}
+const q=box(c);H.w=same?(me.compareDocumentPosition(c)&4?'aft':'bef'):(open?cy<q.top+q.height/2:cx<q.left+q.width/2)?'bef':'aft';c.classList.add(H.w)}
 app.addEventListener('pointerup',()=>{if(H&&H.cell)H.cell.style.transform='';end(1)});app.addEventListener('pointercancel',()=>{if(H&&H.cell)H.cell.style.transform='';end(0)});
 app.addEventListener('touchmove',e=>{if(H&&H.held)e.preventDefault()},{passive:false});
 app.addEventListener('contextmenu',e=>{if(e.target.tagName!='INPUT')e.preventDefault()});
 app.addEventListener('click',e=>{if(skip){skip=0;e.preventDefault();return}if(e.target==$('shade'))return shut();const b=e.target.closest('[data-a]');if(b&&!b.disabled)act[b.dataset.a](b.dataset)});
+// Lists, menus and dialogs follow the finger down once they cannot scroll further, and close when let go.
+let D=null;
+const pulled=()=>{const d=D;D=null;if(!d||!d.on)return;const el=d.el,v=d.y/Math.max(1,performance.now()-d.t0),go=d.y>110||(d.top&&d.y>40&&v>.5);el.classList.add('settle');el.style.translate=go?'0 100%':'0 0';if(go&&d.over)$('toast').classList.remove('show');setTimeout(()=>{if(go)d.over?act.page():shut();el.style.translate='';el.classList.remove('settle','pull')},190)};
+app.addEventListener('touchstart',e=>{if(D&&D.on)return pulled();D=null;if(e.touches.length>1||e.target.closest('input'))return;const over=!$('shade').classList.contains('show'),el=over?e.target.closest('#over'):e.target.closest('.sheet,.dlg');if(!el||el.classList.contains('settle'))return;const sc=over?e.target.closest('.sc'):el,p=e.touches[0],top=!sc||sc.scrollTop<=0;D={el,sc,over,top,x0:p.clientX,y0:top?p.clientY:null,t0:performance.now(),y:0}},{passive:true});
+app.addEventListener('touchmove',e=>{if(!D||(H&&H.held))return;const p=e.touches[0];if(!D.on&&D.sc&&D.sc.scrollTop>0){D.y0=null;return}if(D.y0==null){D.y0=p.clientY;D.x0=p.clientX;return}
+const y=p.clientY-D.y0;if(!D.on){if(y<=0||y<=Math.abs(p.clientX-D.x0))return;if(e.cancelable)e.preventDefault();if(y<8)return;D.on=1;D.y0+=8;skip=1;D.el.classList.add('pull')}
+if(e.cancelable)e.preventDefault();D.y=Math.max(0,p.clientY-D.y0);D.el.style.translate=`0 ${D.y}px`},{passive:false});
+app.addEventListener('touchend',pulled);app.addEventListener('touchcancel',pulled);
 let y0=0;$('page').addEventListener('scroll',()=>{const p=$('page'),y=p.scrollTop,d=y-y0;if(Math.abs(d)<8)return;if(y+p.clientHeight<p.scrollHeight-30||d>0)app.classList.toggle('slim',d>0&&y>60);y0=y},{passive:true});
 $('tips').innerHTML=tips.map(t=>`<li>${t}</li>`).join('');
 window.claude?.hot?.snapshot?.(()=>S);
