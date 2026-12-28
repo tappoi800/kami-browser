@@ -1,0 +1,259 @@
+import CryptoKit
+import WebKit
+import XCTest
+@testable import Kami
+
+@MainActor
+final class ProfileTests: XCTestCase {
+    private var folder: URL!
+
+    override func setUp() async throws {
+        folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    }
+
+    override func tearDown() async throws { try? FileManager.default.removeItem(at: folder) }
+
+    func testPasswords() {
+        let hash = PasswordHash("ひみつ123", rounds: 1000)
+        XCTAssertTrue(hash.matches("ひみつ123"))
+        XCTAssertFalse(hash.matches("ひみつ124"))
+        XCTAssertFalse(hash.matches(""))
+        XCTAssertNotEqual(hash.hash, PasswordHash("ひみつ123", rounds: 1000).hash, "the salt is not used")
+        // PBKDF2-HMAC-SHA256, the known answer for one round.
+        XCTAssertEqual(PasswordHash.derive("password", salt: Data("salt".utf8), rounds: 1).map { String(format: "%02x", $0) }.joined(),
+                       "120fb6cffcf8b32c43e7225256c4f837a86548c92ccc35480805987cb70be17b")
+        XCTAssertEqual(ProfileSecret.tidy(code: " abcde-fgh23 "), "ABCDEFGH23")
+    }
+
+    func testALockedProfileLeavesNothingReadable() throws {
+        let vault = Vault(folder: folder.appendingPathComponent("p"), key: SymmetricKey(size: .bits256))
+        let browser = Browser(vault: vault, sites: .nonPersistent(), isLocked: true)
+        _ = browser.bookmark(url: URL(string: "https://secret.example/page")!, title: "ないしょ", page: nil)
+        browser.saveNow()
+        for case let file as URL in FileManager.default.enumerator(at: vault.folder, includingPropertiesForKeys: nil)! {
+            guard let data = try? Data(contentsOf: file) else { continue }
+            XCTAssertNil(data.range(of: Data("secret.example".utf8)), file.lastPathComponent)
+        }
+        let again = Browser(vault: vault, sites: .nonPersistent(), isLocked: true)
+        XCTAssertEqual(again.library.bookmarks.map(\.title), ["ないしょ"])
+        XCTAssertNil(Vault(folder: vault.folder, key: SymmetricKey(size: .bits256)).read("bookmarks.json"))
+    }
+
+    func testUnlockingAndLocking() async throws {
+        let profiles = Profiles(root: folder, testing: true)
+        let made = await profiles.add(name: "Secret", tone: .violet, password: "right")
+        let new = try XCTUnwrap(made, "the keychain did not take the key")
+        defer { profiles.delete(new.id) }
+        profiles.enter(new.id)
+        _ = profiles.browser.bookmark(url: URL(string: "https://a.example")!, title: "A", page: nil)
+        profiles.lock(new.id)
+        XCTAssertEqual(profiles.currentID, Profile.mainID)
+        XCTAssertTrue(profiles.browser.library.bookmarks.isEmpty)
+        XCTAssertFalse(profiles.enter(new.id))
+        guard case .wrong = await profiles.unlock(new.id, password: "left") else { return XCTFail("a wrong password") }
+        guard case .done = await profiles.unlock(new.id, password: "right") else { return XCTFail("the right password") }
+        XCTAssertEqual(profiles.browser.library.bookmarks.map(\.title), ["A"])
+        let changed = await profiles.changePassword(new.id, to: "other")
+        XCTAssertTrue(changed)
+        profiles.lock(new.id)
+        guard case .done = await profiles.unlock(new.id, password: "other") else { return XCTFail("the new password") }
+        XCTAssertEqual(profiles.browser.library.bookmarks.map(\.title), ["A"])
+        profiles.lock(new.id)
+        for _ in 0..<5 { _ = await profiles.unlock(new.id, password: "no") }
+        guard case .waiting = await profiles.unlock(new.id, password: "other") else { return XCTFail("no wait after many mistakes") }
+    }
+
+    func testAWholeProfileInOneFile() async throws {
+        let profiles = Profiles(root: folder, testing: true)
+        let mark = profiles.browser.bookmark(url: URL(string: "https://a.example")!, title: "A", page: nil)
+        profiles.browser.pictures.keep(Data([1, 2, 3]), as: Pictures.bookmark(mark))
+        try profiles.browser.kept.vault.write(Data("page".utf8), as: "x.webarchive")
+        let file = try await profiles.export(password: "file")
+        defer { try? FileManager.default.removeItem(at: file) }
+        XCTAssertNil(try Data(contentsOf: file).range(of: Data("a.example".utf8)))
+        do { _ = try await profiles.importProfile(file, password: "wrong"); XCTFail("opened with a wrong password") }
+        catch { XCTAssertEqual(error as? ProfileFile.Trouble, .password) }
+        let new = try await profiles.importProfile(file, password: "file")
+        profiles.enter(new.id)
+        XCTAssertEqual(profiles.browser.library.bookmarks.map(\.title), ["A"])
+        XCTAssertEqual(profiles.browser.kept.vault.read("x.webarchive"), Data("page".utf8))
+        // Cut short: refused.
+        let short = folder.appendingPathComponent("short")
+        try Data(contentsOf: file).dropLast(60).write(to: short)
+        do { _ = try await profiles.importProfile(short, password: "file"); XCTFail("took a broken file") }
+        catch { XCTAssertEqual(error as? ProfileFile.Trouble, .broken) }
+        XCTAssertEqual(profiles.list.count, 2)
+    }
+
+    func testReplacingBookmarksCanBeUndone() {
+        let browser = Browser(vault: Vault(folder: folder), sites: .nonPersistent())
+        _ = browser.bookmark(url: URL(string: "https://old.example")!, title: "Old", page: nil)
+        var other = BookmarkLibrary()
+        other.settle(other.add(url: URL(string: "https://new.example")!, title: "New"))
+        browser.replaceBookmarks(with: other)
+        XCTAssertEqual(browser.library.bookmarks.map(\.title), ["New"])
+        browser.undoReplace()
+        XCTAssertEqual(browser.library.bookmarks.map(\.title), ["Old"])
+        XCTAssertFalse(browser.canUndoReplace)
+    }
+
+    func testTwoPages() {
+        let browser = Browser(vault: Vault(folder: folder), sites: .nonPersistent())
+        browser.open(URL(string: "about:blank#1")!)
+        let first = browser.session.currentID
+        browser.openBeside(URL(string: "about:blank#2")!, from: first)
+        let second = browser.session.currentID
+        XCTAssertEqual(browser.split, .init(first: first, second: second))
+        browser.focus(first)
+        XCTAssertEqual(browser.session.currentID, first)
+        browser.swapSides()
+        XCTAssertEqual(browser.split, .init(first: second, second: first))
+        // Another tab takes the side in use.
+        browser.open(URL(string: "about:blank#3")!)
+        XCTAssertEqual(browser.split, .init(first: second, second: browser.session.currentID))
+        browser.close(tab: browser.session.currentID)
+        XCTAssertNil(browser.split)
+        XCTAssertEqual(browser.session.currentID, second)
+    }
+
+    func testSitesOfOwnScripts() {
+        XCTAssertEqual(OwnScript.host(from: " https://www.Example.com/a?b "), "example.com")
+        XCTAssertEqual(OwnScript.host(from: "*"), "*")
+        let script = OwnScript(site: "example.com", code: "1")
+        XCTAssertTrue(script.runs(on: "news.example.com"))
+        XCTAssertFalse(script.runs(on: "badexample.com"))
+    }
+
+    func testGoogleAnswers() {
+        func token(_ claims: [String: Any]) -> String {
+            let body = try! JSONSerialization.data(withJSONObject: claims).base64EncodedString()
+                .replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
+            return "e30.\(body).x"
+        }
+        var claims: [String: Any] = ["iss": "https://accounts.google.com", "aud": "me", "nonce": "n", "sub": "42", "exp": 2000.0]
+        let now = Date(timeIntervalSince1970: 1000)
+        XCTAssertEqual(GoogleIdentity.subject(in: token(claims), client: "me", nonce: "n", now: now), "42")
+        XCTAssertNil(GoogleIdentity.subject(in: token(claims), client: "me", nonce: "other", now: now))
+        XCTAssertNil(GoogleIdentity.subject(in: token(claims), client: "someone", nonce: "n", now: now))
+        claims["exp"] = 900.0
+        XCTAssertNil(GoogleIdentity.subject(in: token(claims), client: "me", nonce: "n", now: now))
+        XCTAssertNotNil(GoogleIdentity.clientID)
+    }
+}
+
+/// The scripts, in a real page.
+@MainActor
+final class PageWorkTests: XCTestCase {
+    private var browser: Browser!
+    private var page: WebTab!
+    private var window: UIWindow!
+    private var folder: URL!
+
+    private func open(_ html: String) async throws {
+        folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        browser = Browser(vault: Vault(folder: folder), sites: .nonPersistent())
+        page = browser.pool.page(for: browser.session.current)
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.first as? UIWindowScene)
+        window = UIWindow(windowScene: scene)
+        window.rootViewController = UIViewController()
+        window.isHidden = false
+        page.webView.frame = CGRect(x: 0, y: 0, width: 390, height: 600)
+        window.rootViewController!.view.addSubview(page.webView)
+        page.webView.loadHTMLString("<!doctype html><meta name=viewport content='width=device-width'><title>T</title><style>body{margin:0}</style>" + html,
+                                    baseURL: URL(string: "https://test.example/a"))
+        try await Task.sleep(nanoseconds: 300_000_000)
+        let ready = await WholePage.ready(page)
+        XCTAssertTrue(ready)
+    }
+
+    override func tearDown() async throws {
+        window?.isHidden = true
+        window = nil
+        if let folder { try? FileManager.default.removeItem(at: folder) }
+    }
+
+    private func js(_ code: String) async -> Any? {
+        await withCheckedContinuation { done in
+            page.webView.evaluateJavaScript(code, in: nil, in: .kami) { done.resume(returning: try? $0.get()) }
+        }
+    }
+
+    func testPartsGoAndComeBack() async throws {
+        try await open("<div class=a><p>one</p><p>two</p></div>")
+        browser.hide("div.a > p:nth-child(2)", words: "two", on: page)
+        try await Task.sleep(nanoseconds: 200_000_000)
+        var height = await js("document.querySelectorAll('p')[1].offsetHeight") as? Int
+        XCTAssertEqual(height, 0)
+        browser.unhide(Set(browser.rules.hidden.map(\.id)))
+        try await Task.sleep(nanoseconds: 200_000_000)
+        height = await js("document.querySelectorAll('p')[1].offsetHeight") as? Int
+        XCTAssertGreaterThan(height ?? 0, 0)
+    }
+
+    func testChoosingAPart() async throws {
+        try await open("<div class=ad style='height:200px;width:300px'><b style='display:block;height:50px'>Buy</b></div><div class=ad style='height:200px'>Other</div>")
+        _ = await js(PageScript.pick)
+        _ = await js("document.elementFromPoint(20, 20).dispatchEvent(new MouseEvent('click', { clientX: 20, clientY: 20, bubbles: true, cancelable: true }))")
+        let small = await js("__kamiPick.chosen()") as? [String: String]
+        XCTAssertEqual(small?["words"], "Buy")
+        _ = await js("__kamiPick.wider()")
+        let wide = await js("__kamiPick.chosen()") as? [String: String]
+        let selector = try XCTUnwrap(wide?["selector"])
+        _ = await js("__kamiPick.stop()")
+        let hit = await js("[...document.querySelectorAll(\(String(reflecting: selector)))].map(e => e.offsetWidth).join()") as? String
+        XCTAssertEqual(hit, "300", "chose \(selector)")
+    }
+
+    func testAWholePageIsPhotographed() async throws {
+        try await open("<header style='position:fixed;top:0;width:100%;height:40px;background:#00f'></header><div style='height:3000px;background:#f00'></div><div style='height:3000px;background:#0a0'></div>")
+        var parts: [UIImage] = []
+        let made = try await WholePage(page).photograph { _, data in parts.append(try XCTUnwrap(UIImage(data: data))) }
+        XCTAssertEqual(made.parts, 2)
+        XCTAssertFalse(made.cut)
+        XCTAssertEqual(parts.reduce(0) { $0 + $1.size.height } / 2, 6000, accuracy: 4)
+        // The bar that stays while scrolling is there once: at the top.
+        XCTAssertEqual(colour(parts[0], y: 20), "blue")
+        XCTAssertEqual(colour(parts[0], y: 620), "red")
+        XCTAssertEqual(colour(parts[1], y: 100), "green")
+        let bar = await js("getComputedStyle(document.querySelector('header')).visibility") as? String
+        XCTAssertEqual(bar, "visible")
+    }
+
+    /// The colour in the middle, `y` points down, of a picture with two pixels to the point.
+    private func colour(_ image: UIImage, y: Int) -> String {
+        var pixel = [UInt8](repeating: 0, count: 4)
+        let context = CGContext(data: &pixel, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        let whole = image.cgImage!
+        context.draw(whole.cropping(to: CGRect(x: whole.width / 2, y: y * 2, width: 1, height: 1))!, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+        return pixel[2] > 150 ? "blue" : pixel[0] > 150 ? "red" : pixel[1] > 100 ? "green" : "other \(pixel)"
+    }
+
+    func testAPageIsArchivedAndItsWordsReplaced() async throws {
+        try await open("<p> Hello there </p><p>Second line</p><script>var x = 'not me'</script>")
+        let data = try await WholePage(page).archive()
+        XCTAssertNotNil(data.range(of: Data("Second line".utf8)))
+        let found = await js(PageScript.words) as? [String: Any]
+        XCTAssertEqual(found?["words"] as? [String], ["Hello there", "Second line"])
+        _ = await withCheckedContinuation { done in
+            page.webView.callAsyncJavaScript(PageScript.putWords, arguments: ["at": 0, "words": ["やあ"]], in: nil, in: .kami) { done.resume(returning: (try? $0.get()) == nil) }
+        }
+        var text = await js("document.querySelector('p').textContent") as? String
+        XCTAssertEqual(text, " やあ ")
+        _ = await js(PageScript.originalWords)
+        text = await js("document.querySelector('p').textContent") as? String
+        XCTAssertEqual(text, " Hello there ")
+    }
+
+    func testOwnScriptsRunOnTheirSiteOnly() async throws {
+        try await open("<p>x</p>")
+        browser.keep(OwnScript(name: "broken", site: "*", code: "this is not code"))
+        browser.keep(OwnScript(name: "here", site: "test.example", code: "document.title = 'mine'"))
+        browser.keep(OwnScript(name: "elsewhere", site: "other.example", code: "document.title = 'wrong'"))
+        page.webView.loadHTMLString("<title>T</title><p>y</p>", baseURL: URL(string: "https://test.example/b"))
+        try await Task.sleep(nanoseconds: 800_000_000)
+        let title = await js("document.title") as? String
+        XCTAssertEqual(title, "mine")
+    }
+}

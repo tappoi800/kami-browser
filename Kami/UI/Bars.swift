@@ -126,16 +126,19 @@ final class TopBar: UIView {
 
 /// The browser: back, menu, tabs, bookmarks, new tab.
 final class BottomBar: UIView {
-    static let height: CGFloat = 50
+    /// The buttons reach down into the room that iOS keeps free for its own stroke.
+    static func height(over safe: CGFloat) -> CGFloat { max(50, safe + 37) }
 
     var onBack = {}, onMenu = {}, onTabs = {}, onBookmarks = {}, onNew = {}, onNewInGroup = {}
+    /// The profiles, for a long press on the tab button.
+    var profiles: () -> [UIMenuElement] = { [] }
 
     lazy var back = UIButton.symbol("chevron.left", label: "戻る", size: 21) { [weak self] in self?.onBack() }
     private lazy var menu = UIButton.symbol("line.3.horizontal", label: "メニュー", size: 20) { [weak self] in self?.onMenu() }
     private let tabs = UIButton(type: .system)
     private let number = UILabel()
     private lazy var bookmarks = UIButton.symbol("book", label: "ブックマーク一覧", size: 19) { [weak self] in self?.onBookmarks() }
-    private lazy var new = UIButton.symbol("plus.circle.fill", label: "新しいタブで検索", size: 31) { [weak self] in self?.onNew() }
+    private lazy var new = UIButton.symbol("plus", label: "新しいタブで検索", size: 22) { [weak self] in self?.onNew() }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -150,6 +153,7 @@ final class BottomBar: UIView {
         tabs.accessibilityLabel = "タブ一覧"
         tabs.accessibilityIdentifier = "タブ一覧"
         tabs.addAction(UIAction { [weak self] _ in self?.onTabs() }, for: .touchUpInside)
+        tabs.menu = UIMenu(title: "プロフィール", children: [UIDeferredMenuElement.uncached { [weak self] show in show(self?.profiles() ?? []) }])
         new.menu = UIMenu(children: [
             UIAction(title: "今のグループに追加して検索", image: UIImage(systemName: "plus.square.on.square")) { [weak self] _ in self?.onNewInGroup() },
             UIAction(title: "新しいタブで検索", image: UIImage(systemName: "plus")) { [weak self] _ in self?.onNew() },
@@ -164,7 +168,7 @@ final class BottomBar: UIView {
         addSubview(line)
         NSLayoutConstraint.activate([
             row.topAnchor.constraint(equalTo: topAnchor),
-            row.heightAnchor.constraint(equalToConstant: Self.height),
+            row.heightAnchor.constraint(equalToConstant: 50),
             row.leadingAnchor.constraint(equalTo: safeAreaLayoutGuide.leadingAnchor, constant: 6),
             row.trailingAnchor.constraint(equalTo: safeAreaLayoutGuide.trailingAnchor, constant: -6),
             number.centerXAnchor.constraint(equalTo: tabs.centerXAnchor),

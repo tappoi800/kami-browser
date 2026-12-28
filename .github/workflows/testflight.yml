@@ -87,6 +87,14 @@ jobs:
                      CURRENT_PROJECT_VERSION="$BUILD_NUMBER" \
                      CODE_SIGNING_ALLOWED=NO
 
+      # The archive is unsigned, so it says nothing about iCloud. An ad-hoc signature carries the wish;
+      # the export below replaces it with the real one and its provisioning profile.
+      - name: Ask for iCloud
+        run: |
+          APP=$(ls -d build/app.xcarchive/Products/Applications/*.app)
+          codesign --force --sign - --entitlements Kami.entitlements "$APP"
+          codesign -d --entitlements - "$APP"
+
       - name: Create ExportOptions.plist
         env:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}

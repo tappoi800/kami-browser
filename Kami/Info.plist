@@ -24,6 +24,9 @@
 	<array>
 		<string>ja</string>
 	</array>
+	<!-- Names the app to Google when a profile password was forgotten. Public, not a secret. -->
+	<key>GoogleClientID</key>
+	<string>197298001630-hlfmvbsu3qseut2ofphm58gdpok9gl9i.apps.googleusercontent.com</string>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
 	<key>LSRequiresIPhoneOS</key>
@@ -44,7 +47,7 @@
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Webサイトで音声を使うときに使います。</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
-	<string>Webサイトの画像を写真に保存するときに使います。</string>
+	<string>全体スクショやWebサイトの画像を、写真に保存するときに使います。</string>
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>audio</string>
