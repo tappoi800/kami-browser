@@ -1,0 +1,26 @@
+name: Queue again when no Mac was free
+
+# GitHub gives up on a job after 15 minutes without a free Mac: the run fails before its first step.
+# Such a run is queued again until a Mac takes it. Runs that failed on their own are left alone.
+
+on:
+  workflow_run:
+    workflows: ["Build and test", "Upload to TestFlight"]
+    types: [completed]
+
+permissions:
+  actions: write
+
+jobs:
+  again:
+    if: ${{ github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.run_attempt < 40 }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Queue again
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: repos/${{ github.repository }}/actions/runs/${{ github.event.workflow_run.id }}
+        run: |
+          begun=$(gh api "$RUN/jobs" --jq '[.jobs[].steps | length] | add')
+          echo "Steps begun: $begun"
+          if [ "$begun" = 0 ]; then gh api -X POST "$RUN/rerun-failed-jobs"; fi
