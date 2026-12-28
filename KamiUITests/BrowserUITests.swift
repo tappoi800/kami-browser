@@ -303,6 +303,7 @@ final class BrowserUITests: XCTestCase {
         Thread.sleep(forTimeInterval: 1)
         shot("27-whole-page")
         app.buttons["viewer-back"].tap()
+        XCTAssertTrue(app.buttons["viewer-back"].waitForNonExistence(timeout: 5), "the viewer does not close")
         XCTAssertTrue(app.buttons["タブ一覧"].waitForExistence(timeout: 5))
 
         pageMenu("ページを保存")
@@ -316,6 +317,7 @@ final class BrowserUITests: XCTestCase {
         shot("29-kept-page-reading")
         app.swipeDown()
         app.buttons["viewer-back"].tap()
+        XCTAssertTrue(app.buttons["viewer-back"].waitForNonExistence(timeout: 5), "the viewer does not close")
 
         // The list in the menu opens it too.
         openMenu("保存ページ")

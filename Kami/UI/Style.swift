@@ -57,6 +57,11 @@ extension View {
     func solidGround() -> some View { scrollContentBackground(.hidden).background(Color(uiColor: Style.ground).ignoresSafeArea()) }
 }
 
+extension UIWindowScene {
+    /// The window of the app itself. Not the key window: that can be the one of the notices, which lets touches through.
+    var ownWindow: UIWindow? { windows.first { $0.windowLevel == .normal && !$0.isHidden } }
+}
+
 extension Color {
     static let accent = Color(uiColor: Style.accent)
     static let bar = Color(uiColor: Style.bar)
