@@ -233,12 +233,20 @@ final class Profiles: ObservableObject {
         cloud.note(state.profiles)
         if let store = profile.store {
             // Its web views must be gone first.
-            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { WKWebsiteDataStore.remove(forIdentifier: store) { _ in } }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+                Self.wakeWebKit()
+                WKWebsiteDataStore.remove(forIdentifier: store) { _ in }
+            }
         }
     }
 
+    /// The calls about all stores crash now and then if they are the first use of WebKit: they do not set it up
+    /// themselves (https://developer.apple.com/forums/thread/822262). Making any store does.
+    private static func wakeWebKit() { _ = WKWebsiteDataStore.default() }
+
     /// Stores whose removal did not finish the last time.
     private func removeForgottenStores() {
+        Self.wakeWebKit()
         WKWebsiteDataStore.fetchAllDataStoreIdentifiers { [weak self] found in
             MainActor.assumeIsolated {
                 guard let self else { return }

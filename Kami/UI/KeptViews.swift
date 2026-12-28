@@ -197,7 +197,7 @@ private struct KeptPageView: View {
     @State private var title: String?
 
     var body: some View {
-        KeptReader(page: page, shelf: shelf, title: $title) { url in
+        KeptReader(page: page, shelf: shelf, selectors: browser.rules.selectors, title: $title) { url in
             leave()
             browser.open(url)
         }
@@ -218,6 +218,8 @@ private struct KeptPageView: View {
 private struct KeptReader: UIViewRepresentable {
     var page: KeptPage
     var shelf: Shelf<KeptPage>
+    /// Parts taken away stay away here too.
+    var selectors: [String: [String]]
     @Binding var title: String?
     var open: (URL) -> Void
 
@@ -247,6 +249,8 @@ private struct KeptReader: UIViewRepresentable {
     func makeUIView(context: Context) -> WKWebView {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .nonPersistent()
+        configuration.userContentController.addUserScript(WKUserScript(source: PageScript.hide(selectors), injectionTime: .atDocumentStart,
+                                                                       forMainFrameOnly: false, in: .kami))
         let view = WKWebView(frame: .zero, configuration: configuration)
         view.navigationDelegate = context.coordinator
         view.isFindInteractionEnabled = true

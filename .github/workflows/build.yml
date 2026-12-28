@@ -78,6 +78,19 @@ jobs:
             -destination "platform=iOS Simulator,id=$UDID" -derivedDataPath build/DerivedData \
             | tee /tmp/ui-tests.log | grep -E "error: |Test Case.*(passed|failed)|Executed|\*\* "
 
+      - name: Where the app crashed
+        if: ${{ failure() }}
+        run: |
+          python3 - <<'PY'
+          import glob, json, os
+          for path in glob.glob(os.path.expanduser("~/Library/Logs/DiagnosticReports/Kami*.ips")):
+              report = json.loads(open(path).read().split("\n", 1)[1])
+              print(path, report.get("exception"), report.get("asi"))
+              images = report["usedImages"]
+              for frame in report["threads"][report["faultingThread"]]["frames"][:30]:
+                  print("  ", images[frame["imageIndex"]].get("name"), frame.get("symbol"), frame.get("sourceFile", ""), frame.get("sourceLine", ""))
+          PY
+
       - name: Where the UI tests waited
         if: ${{ !cancelled() }}
         run: |

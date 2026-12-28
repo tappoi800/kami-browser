@@ -315,12 +315,15 @@ final class BrowserUITests: XCTestCase {
         shot("28-kept-page")
         let words = app.webViews.staticTexts.matching(NSPredicate(format: "label == 'テストの入口'")).allElementsBoundByIndex
         XCTAssertTrue(words.contains { $0.isHittable }, "the kept page shows nothing")
+        XCTAssertFalse(advert.exists && advert.isHittable, "the part taken away is back on the kept page")
     }
 
     func testSettings() {
         openMenu("設定")
         XCTAssertTrue(app.staticTexts["テーマ"].waitForExistence(timeout: 5))
         shot("29-settings-half")
-        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label CONTAINS '自作JavaScript'")).firstMatch.exists)
+        app.swipeUp()
+        shot("30-settings-end")
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label CONTAINS '自作JavaScript'")).firstMatch.waitForExistence(timeout: 5))
     }
 }
