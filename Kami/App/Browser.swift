@@ -37,7 +37,7 @@ final class Browser: ObservableObject {
     private var pending: [String: DispatchWorkItem] = [:]
     private var writes: [String: () -> Void] = [:]
 
-    init(folder: URL, sites: WKWebsiteDataStore = .default()) {
+    init(folder: URL, sites: WKWebsiteDataStore) {
         self.folder = folder
         self.sites = sites
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)

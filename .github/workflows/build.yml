@@ -76,7 +76,32 @@ jobs:
           python3 -m http.server 8123 --bind 0.0.0.0 --directory KamiUITests/site > /dev/null 2>&1 &
           xcodebuild test-without-building -project Kami.xcodeproj -scheme Kami -only-testing:KamiUITests \
             -destination "platform=iOS Simulator,id=$UDID" -derivedDataPath build/DerivedData \
-            | grep -E "error: |Test Case.*(passed|failed)|Executed|\*\* "
+            | tee /tmp/ui-tests.log | grep -E "error: |Test Case.*(passed|failed)|Executed|\*\* "
+
+      - name: Where the UI tests waited
+        if: ${{ !cancelled() }}
+        run: |
+          python3 - <<'PY'
+          import re
+          last = None
+          for line in open("/tmp/ui-tests.log", errors="replace"):
+              m = re.match(r"\s*t =\s*([\d.]+)s (.*)", line)
+              if "Test Case" in line: print(line.strip()); last = None
+              elif m:
+                  now = float(m[1])
+                  if last and now - last[0] > 8: print(f"  {now - last[0]:.0f}s after: {last[1]}")
+                  last = (now, m[2].strip())
+          PY
+
+      # Only the pages in KamiUITests/site are in them. In the log as text, for readers without the artifact.
+      - name: Screenshots, small, in the log
+        if: ${{ !cancelled() }}
+        run: |
+          for f in /tmp/kami-shots/*.png; do
+            [ -f "$f" ] || continue
+            sips -Z 900 -s format jpeg -s formatOptions 55 "$f" --out /tmp/shot.jpg > /dev/null
+            echo "SHOT $(basename "$f" .png) $(base64 -i /tmp/shot.jpg | tr -d '\n')"
+          done
 
       - name: Keep the screenshots
         if: ${{ !cancelled() }}

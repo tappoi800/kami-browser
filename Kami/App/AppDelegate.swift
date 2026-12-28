@@ -21,7 +21,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
             folder = support.appendingPathComponent("Test", isDirectory: true)
             if arguments.contains("-fresh") { try? FileManager.default.removeItem(at: folder) }
         }
-        let browser = Browser(folder: folder)
+        let browser = Browser(folder: folder, sites: .default())
         self.browser = browser
         let window = UIWindow(windowScene: scene)
         window.tintColor = UIColor(named: "Accent")
