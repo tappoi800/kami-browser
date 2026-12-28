@@ -1,0 +1,263 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>ブラウザの見本</title>
+<meta name="claude:search" content="A touchable mock-up of an iPhone web browser in Japanese. People long-press links to open tabs behind the page, see tab groups as stacked cards, drag tabs, save groups as bookmark folders and switch a move blocker. White and charcoal with a vermilion accent; the sites are made up. Also: browser prototype, tab manager demo.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#d9472b,#7d2514);--pg:light-dark(#fff,#16171a);--bar:light-dark(#f3f3f1,#222428);--ink:light-dark(#17181b,#f1f1ee);--sub:light-dark(#63666d,#a4a8b0);--line:light-dark(#dededa,#36393f);--fld:light-dark(#fff,#303339);--ac:light-dark(#cf3d22,#ff7a5c);--on:light-dark(#fff,#1b0b07)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.65 -apple-system,"Hiragino Sans","Noto Sans JP",sans-serif;overflow:hidden;overflow:clip;display:flex;justify-content:center;align-items:center;gap:56px;-webkit-tap-highlight-color:transparent}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer;text-align:start}
+button:focus-visible,input:focus-visible{outline:3px solid var(--ac);outline-offset:2px}
+button:disabled{opacity:.28;cursor:default}
+svg.i{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round;display:block}
+h1,h2,h3,p{margin:0}
+#app{position:relative;width:100%;height:100%;background:var(--pg);overflow:hidden;overflow:clip;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+aside{display:none;color:#fff;max-width:360px}
+aside h1{font-size:36px;line-height:1.25;margin-bottom:20px}
+aside li{margin:10px 0}aside ol{padding-inline-start:1.4em;margin:0}
+@media(min-width:900px){aside{display:block}}
+@media(min-width:520px){#app{width:393px;height:min(852px,calc(100% - 40px));border-radius:44px;box-shadow:0 0 0 9px #111,0 30px 60px #0006}}
+#page{position:absolute;inset:0;overflow-y:auto;padding:68px 0 90px;overscroll-behavior:contain}
+#page .hero{height:210px}
+.art{display:block;width:100%;height:100%}
+article{padding:20px 20px 40px}
+article h2{font-size:25px;line-height:1.4;margin-bottom:6px}
+article .m{color:var(--sub);font-size:14px;margin-bottom:18px}
+article p{margin:0 0 18px}
+.lk{display:inline;color:var(--ac);text-decoration:underline;text-underline-offset:3px;font-weight:600}
+.lk.held{background:color-mix(in srgb,var(--ac) 20%,transparent)}
+.more{border-top:1px solid var(--line);padding-top:16px}
+.more h3{font-size:16px;margin-bottom:4px}
+.more .lk{display:block;padding:11px 0;text-decoration:none;border-bottom:1px solid var(--line)}
+.ad{display:flex;align-items:center;gap:14px;width:100%;background:#ffd23e;color:#1a1500;border-radius:6px;padding:16px;margin:4px 0 22px;font-weight:700;line-height:1.4}
+.ad small{font-weight:400;display:block}
+#top{position:absolute;inset:0 0 auto;display:flex;gap:8px;padding:8px 10px;background:var(--bar);border-bottom:1px solid var(--line);transition:.2s}
+#url{flex:1;display:flex;align-items:center;background:var(--fld);border-radius:22px;height:44px}
+#url .h{flex:1;height:44px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;text-align:center;font-size:15px}
+.b{width:44px;height:44px;display:grid;place-items:center;flex:none;border-radius:22px}
+#url .b{width:42px}
+.shield.on{background:var(--ac);color:var(--on)}
+#bot{position:absolute;inset:auto 0 0;display:grid;grid-template-columns:repeat(5,1fr);padding:5px 8px 13px;background:var(--bar);border-top:1px solid var(--line);transition:transform .22s}
+#bot button{height:46px;display:grid;place-items:center}
+#bot .plus svg{background:var(--ink);color:var(--bar);border-radius:19px;width:38px;height:38px;padding:7px}
+.cnt{min-width:30px;height:28px;border:2px solid;border-radius:8px;display:grid;place-items:center;font-size:14px;font-weight:700;line-height:1;padding:0 4px}
+.slim #bot{transform:translateY(110%)}
+.slim #top{padding:0;border:0}
+.slim #top>.b,.slim #url .b{display:none}
+.slim #url{height:26px;border-radius:0;background:var(--bar)}.slim #url .h{height:26px;font-size:13px;color:var(--sub)}
+#over{position:absolute;inset:0;background:var(--pg);display:none;flex-direction:column}
+#over.show{display:flex}
+.hd{display:flex;align-items:center;gap:6px;padding:10px 12px 8px 18px;border-bottom:1px solid var(--line)}
+.hd h2{flex:1;font-size:20px;line-height:1.3;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pill{height:44px;padding:0 16px;border-radius:22px;background:var(--bar);font-size:15px;font-weight:600;white-space:nowrap;flex:none}
+.pill.p{background:var(--ac);color:var(--on)}
+.sc{flex:1;overflow-y:auto;padding:16px 16px 40px;overscroll-behavior:contain}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:22px 16px}
+.open{grid-column:1/-1;background:var(--bar);margin:0 -16px;padding:12px 16px 20px}
+.open header{display:flex;align-items:center;gap:8px;margin-bottom:10px}
+.open header b{flex:1;font-size:16px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cell{position:relative;display:block}
+.card{position:relative;display:block;width:100%;height:152px;border-radius:12px;background:var(--fld);box-shadow:0 0 0 1px var(--line);overflow:hidden}
+.card .pic{display:block;height:88px}
+.card .t{display:block;padding:7px 10px;font-size:13px;line-height:1.4;font-weight:600}.card .t{height:auto!important;max-height:58px;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;padding-bottom:0}
+.now .card{box-shadow:0 0 0 3px var(--ac)}
+.stack{padding-top:12px}
+.stack::before,.stack::after{content:"";position:absolute;height:40px;border-radius:12px;background:var(--fld);box-shadow:0 0 0 1px var(--line)}
+.stack::before{top:0;inset-inline:16px}.stack::after{top:6px;inset-inline:8px}
+.stack .card{z-index:1}
+.num{position:absolute;z-index:2;top:20px;left:8px;background:var(--ink);color:var(--pg);border-radius:12px;font-size:13px;font-weight:700;line-height:24px;padding:0 9px}
+.x{position:absolute;z-index:2;top:0;right:0;width:44px;height:44px;display:grid;place-items:center}
+.x svg{width:26px;height:26px;padding:5px;border-radius:13px;background:#17181bcc;color:#fff}
+.stack .x{top:12px}
+.wait{position:absolute;right:6px;bottom:6px;background:var(--bar);color:var(--sub);font-size:13px;line-height:20px;border-radius:10px;padding:0 8px}
+.fly{position:absolute;z-index:50;pointer-events:none;opacity:.92;transform:scale(1.05) rotate(-2deg)}
+.lift{opacity:.25}
+.join .card{box-shadow:0 0 0 4px var(--ac)}
+.join::before,.join::after{border-color:var(--ac)}
+.bef .card,.aft .card{overflow:visible}
+.bef>i.mk,.aft>i.mk{display:block}
+i.mk{display:none;position:absolute;top:0;bottom:0;width:5px;border-radius:3px;background:var(--ac)}
+.bef>i.mk{left:-11px}.aft>i.mk{right:-11px}
+.row{display:flex;align-items:center;gap:14px;width:100%;min-height:60px;padding:8px 0;border-bottom:1px solid var(--line)}
+.row .g{flex:1;font-weight:600;line-height:1.4}
+.row small{display:block;color:var(--sub);font-weight:400;font-size:13px}
+.row svg.i{color:var(--sub);flex:none}
+.ic{width:42px;height:42px;border-radius:10px;overflow:hidden;flex:none;display:block}
+.ic.s{width:26px;height:26px;border-radius:7px;position:absolute;left:8px;top:74px;box-shadow:0 0 0 2px var(--fld)}
+.dead{color:var(--ac)}
+.shade{position:absolute;inset:0;background:#0007;display:none;z-index:60}
+.shade.show{display:block}
+.sheet{position:absolute;inset:auto 0 0;background:var(--pg);border-radius:20px 20px 0 0;padding:14px 18px 26px;max-height:86%;overflow-y:auto}
+.sheet h3,.dlg h3{font-size:17px;line-height:1.4;margin-bottom:6px}
+.dlg{position:absolute;left:20px;right:20px;top:50%;transform:translateY(-50%);background:var(--pg);border-radius:18px;padding:18px;max-height:88%;overflow-y:auto}
+.pop{position:absolute;width:236px;background:var(--pg);border-radius:14px;box-shadow:0 10px 40px #0006;overflow:hidden}
+.pop button{display:flex;align-items:center;gap:12px;width:100%;min-height:47px;padding:0 14px;border-bottom:1px solid var(--line);font-size:15px}
+.pop button:first-child{font-weight:700;min-height:54px}
+.pop button:last-child{border:0}
+.pop svg.i{width:20px;height:20px;color:var(--ac)}
+.chk{width:26px;height:26px;border-radius:7px;border:2px solid var(--sub);display:grid;place-items:center;flex:none}
+.chk svg.i{display:none;width:18px;height:18px;color:var(--on);stroke-width:3}
+.on>.chk{background:var(--ac);border-color:var(--ac)}.on>.chk svg.i{display:block}
+.tiles{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:8px}
+.tiles button{min-height:78px;background:var(--bar);border-radius:12px;display:grid;justify-items:center;align-content:center;gap:6px;font-size:13px;line-height:1.3;text-align:center;padding:6px 4px}
+.acts{display:flex;gap:8px;margin-top:14px;flex-wrap:wrap}
+input{font:inherit;font-size:16px;color:var(--ink);background:var(--bar);border:0;border-radius:22px;height:48px;padding:0 18px;width:100%;user-select:text;-webkit-user-select:text}
+.eng{display:flex;gap:8px;overflow-x:auto;margin:12px 0}
+.eng .on{background:var(--ink);color:var(--pg)}
+#toast{position:absolute;z-index:70;left:12px;right:12px;bottom:78px;background:#17181b;color:#fff;border-radius:14px;box-shadow:0 0 0 1px #fff3,0 8px 24px #0005;padding:6px 8px 6px 16px;display:none;align-items:center;font-size:14px;line-height:1.45;min-height:50px}
+#toast.show{display:flex}#toast span{flex:1}
+#toast button{color:#ff9d86;font-weight:700;min-height:44px;padding:0 10px;white-space:nowrap}
+.note{color:var(--sub);font-size:14px;margin:8px 0}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<aside><h1>触って確かめる、ブラウザの見本</h1><ol id="tips"></ol></aside>
+<main id="app">
+<div id="page"></div>
+<div id="top"></div>
+<nav id="bot" aria-label="ブラウザの操作"></nav>
+<section id="over"></section>
+<div class="shade" id="shade"></div>
+<div id="toast" role="status"></div>
+</main>
+<script>
+{
+const $=i=>document.getElementById(i),esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const I={back:'<path d="M15 4l-8 8 8 8"/>',menu:'<path d="M4 7h16M4 12h16M4 17h16"/>',book:'<path d="M12 6c-2-2-5-2-8-2v14c3 0 6 0 8 2 2-2 5-2 8-2V4c-3 0-6 0-8 2zM12 6v14"/>',plus:'<path d="M12 5v14M5 12h14"/>',shield:'<path d="M12 3l7 3v5c0 5-3 8-7 10-4-2-7-5-7-10V6z"/>',mark:'<path d="M7 4h10v16l-5-4-5 4z"/>',share:'<path d="M12 15V3M8 7l4-4 4 4M6 11H5v10h14V11h-1"/>',dots:'<path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="3.4"/>',x:'<path d="M6 6l12 12M18 6L6 18"/>',ok:'<path d="M5 12l5 5 9-10"/>',tab:'<path d="M4 8h12v12H4zM8 8V4h12v12h-4"/>',go:'<path d="M5 12h14M13 6l6 6-6 6"/>',copy:'<path d="M9 9h11v11H9zM5 15H4V4h11v1"/>',find:'<circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5"/>',text:'<path d="M3 18l5-12 5 12M5 14h6M15 18l3-7 3 7M16 16h4"/>',lang:'<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c4 5 4 13 0 18M12 3c-4 5-4 13 0 18"/>',hide:'<path d="M3 12c4-7 14-7 18 0-4 7-14 7-18 0zM4 4l16 16"/>',cam:'<path d="M4 8h4l2-3h4l2 3h4v11H4z"/><circle cx="12" cy="13" r="3"/>',save:'<path d="M12 4v11M7 11l5 5 5-5M4 20h16"/>',app:'<path d="M14 4h6v6M20 4l-9 9M10 5H4v15h15v-6"/>',fold:'<path d="M3 6h7l2 2h9v11H3z"/>',list:'<path d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01"/>',grid:'<path d="M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z"/>',user:'<circle cx="12" cy="8" r="4"/><path d="M4 21c1-9 15-9 16 0"/>',two:'<path d="M4 4h16v16H4zM4 12h16"/>',time:'<circle cx="12" cy="12" r="9"/><path d="M12 7v5l4 2"/>',gear:'<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>',code:'<path d="M8 7l-5 5 5 5M16 7l5 5-5 5"/>',undo:'<path d="M9 7H4V2M4 7c4-5 16-5 16 5s-10 9-14 6"/>',tip:'<path d="M9 18h6M10 21h4M8 14c-4-4-1-11 4-11s8 7 4 11z"/>'};
+const ic=n=>`<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${I[n]}</svg>`;
+const A={
+ear:['#f4b6a3','<circle cx="118" cy="66" r="34" fill="#fff"/><path d="M112 86h20v58q0 10-10 10t-10-10z" fill="#f2efe9"/><circle cx="106" cy="66" r="15" fill="#3b3f49"/><circle cx="206" cy="78" r="34" fill="#e6e1d8"/><path d="M192 98h20v52q0 10-10 10t-10-10z" fill="#d8d2c7"/><circle cx="218" cy="78" r="15" fill="#3b3f49"/>'],
+sun:['#7cc4ee','<circle cx="228" cy="58" r="34" fill="#ffd34d"/><path d="M40 134a28 28 0 0 1 24-46 42 42 0 0 1 80-6 28 28 0 0 1 24 52z" fill="#fff"/><path d="M0 160q90-34 180-10t140-14v64H0z" fill="#4c8f6b"/>'],
+pad:['#3c3566','<path d="M84 74h152q40 0 48 60t-26 34q-16-4-32-26H94q-16 22-32 26-34 26-26-34t48-60z" fill="#f05a3c"/><path d="M96 92h14v14h14v14h-14v14H96v-14H82v-14h14z" fill="#fff"/><circle cx="222" cy="98" r="9" fill="#ffd34d"/><circle cx="242" cy="116" r="9" fill="#7cc4ee"/><circle cx="202" cy="116" r="9" fill="#fff"/>'],
+cup:['#e9d9bd','<path d="M96 70h110v50q0 40-40 40h-30q-40 0-40-40z" fill="#fff"/><path d="M206 84h16q18 0 18 18t-18 18h-16" fill="none" stroke="#fff" stroke-width="12"/><ellipse cx="151" cy="72" rx="55" ry="13" fill="#6b3d22"/><path d="M60 166h184" stroke="#b9925d" stroke-width="10" stroke-linecap="round"/>'],
+bowl:['#d9472b','<path d="M70 94h180q-6 72-90 72t-90-72z" fill="#fff"/><ellipse cx="160" cy="94" rx="90" ry="20" fill="#f7cf6b"/><circle cx="136" cy="92" r="14" fill="#fff"/><circle cx="136" cy="92" r="7" fill="#f59a23"/><path d="M178 86l60-62M190 90l66-58" stroke="#5a2a18" stroke-width="6" stroke-linecap="round"/>'],
+mt:['#f6c89a','<circle cx="90" cy="64" r="26" fill="#fff3d6"/><path d="M30 176L150 46l120 130z" fill="#46618c"/><path d="M150 46l34 37-18 10-16-10-18 12-16-12z" fill="#fff"/><path d="M0 170q80-40 160-10t160-16v60H0z" fill="#2c3f5e"/>'],
+key:['#b9c7bd','<path d="M50 66h220q12 0 12 12v68q0 12-12 12H50q-12 0-12-12V78q0-12 12-12z" fill="#2f353b"/>'+[0,1,2].map(r=>[0,1,2,3,4,5,6,7].map(c=>r==2&&c>1&&c<6?'':`<path d="M${54+c*27} ${78+r*24}h20v17h-20z" fill="${(c+r)%5==0?'#f05a3c':'#f3f1ea'}"/>`).join('')).join('')+'<path d="M108 126h101v17H108z" fill="#f3f1ea"/>'],
+srch:['#e8e8e4','<circle cx="146" cy="84" r="38" fill="#fff" stroke="#d9472b" stroke-width="12"/><path d="M174 114l38 38" stroke="#d9472b" stroke-width="15" stroke-linecap="round"/>']};
+const art=k=>`<svg class="art" viewBox="0 0 320 200" preserveAspectRatio="xMidYMid slice" aria-hidden="true"><path d="M0 0h320v200H0z" fill="${A[k][0]}"/>${A[k][1]}</svg>`;
+const P={
+ear:{h:'oto-kurabe.example',s:'音くらべ',t:'通学で使うワイヤレスイヤホン、6機種を聴き比べ',k:'ear',b:['電車の中で毎日使うなら、音質より先に見たいのは雑音の消え方です。まず[anc|雑音を消す仕組み]を知っておくと、カタログの数字に惑わされません。','今回いちばん驚いたのは1万円台の[mid|トネリ E2]でした。低音が控えめで、声の動画が聞き取りやすいです。','長く使うなら[bat|電池の持ちを比べた記事]も見ておくと安心です。'],l:['anc','mid','bat','cafe']},
+anc:{h:'oto-kurabe.example',s:'音くらべ',t:'雑音を消す仕組みをやさしく解説',k:'ear',b:['外の音をマイクで拾い、ちょうど逆向きの波を重ねて打ち消します。低くて一定の音ほど得意です。','話し声のように急に変わる音は残りやすいので、[mid|耳栓の合いやすさ]も同じくらい大切です。'],l:['mid','bat','ear']},
+mid:{h:'tonerishop.example',s:'トネリ公式',t:'トネリ E2 商品ページ',k:'ear',b:['軽さ4.6グラム。片耳だけでも使えます。','[bat|第三者による電池の測定結果]も公開されています。'],l:['bat','ear']},
+bat:{h:'denchi-log.example',s:'電池ログ',t:'イヤホンの電池、実際に何時間もつのか',k:'key',b:['同じ音量で流し続けて測りました。[ear|聴き比べの記事]とあわせて読むと選びやすいです。'],l:['ear','anc']},
+sky:{h:'soramoyo.example',s:'そらもよう',t:'今日と明日の天気',k:'sun',b:['午後はおだやかに晴れます。夕方から風が冷たくなるので、上着があると安心です。','週末の[mt|低山ハイクの服装]も参考にしてください。'],l:['mt','cafe']},
+pad:{h:'kakutou-note.example',s:'格ゲーノート',t:'最新の調整まとめ、変わった技だけ一覧',k:'pad',b:['立ち回りに関わる変更を先にまとめました。[combo|新しい連係の練習手順]は別の記事にあります。','入力が安定しない人は[stick|ボタン配置の見直し]から始めるのがおすすめです。'],l:['combo','stick']},
+combo:{h:'kakutou-note.example',s:'格ゲーノート',t:'新しい連係を15分で覚える練習手順',k:'pad',b:['短く区切って、成功した形だけをつなげていきます。[pad|調整まとめ]に戻って数値も確認できます。'],l:['pad','stick']},
+stick:{h:'temoto-lab.example',s:'手もと研究室',t:'疲れないボタン配置の考え方',k:'key',b:['よく使うボタンほど、力の入りやすい指に置きます。ブラウザのボタンも同じ考え方ですね。'],l:['pad','combo']},
+cafe:{h:'kissa-memo.example',s:'喫茶メモ',t:'静かに作業できる喫茶店の探し方',k:'cup',b:['席の間隔と、昼どきの混み方を先に見ておくと失敗しません。近くの[ramen|夜まで開いている麺屋]も便利です。'],l:['ramen','mt']},
+ramen:{h:'men-chizu.example',s:'麺ちず',t:'寒い日に食べたい、赤い器の一杯',k:'bowl',b:['辛さは控えめ、香りは強め。食べ終わるころには体が温まります。'],l:['cafe','sky']},
+mt:{h:'yama-hajime.example',s:'山はじめ',t:'はじめての低山ハイク、服装と持ち物',k:'mt',b:['歩き始めは少し寒いくらいがちょうどよいです。[sky|当日の天気]を確認してから出かけましょう。'],l:['sky','ramen']},
+old:{h:'mukashi-key.example',s:'むかしの鍵盤',t:'自作キーボード入門(2019年の記事)',k:'key',dead:1,b:[],l:[]},
+ad:{h:'kinkyu-prize.example',s:'当選おめでとう',t:'あなたが選ばれました',k:'srch',b:['これが、広告で飛ばされる先の例です。戻るを押すと元のページに帰れます。'],l:[]}};
+const pg=k=>k[0]=='?'?{h:'kensaku.example',s:'検索',t:k.slice(1)+' の検索結果',k:'srch',b:['見本なので、結果はいつも同じです。'],l:['ear','sky','cafe','pad','mt']}:P[k];
+const first=()=>{let n=1;const T=(p,o={})=>({id:n++,hist:[p],hi:0,op:0,wait:0,strong:0,...o}),G=(name,t)=>({id:n++,name,tabs:t});
+const e=T('ear'),q=T('pad');return{size:16,view:'page',folder:0,cards:1,engine:'標準',ex:0,last:0,cur:e.id,closed:[],
+groups:[G('',[T('sky')]),G('',[q,T('combo',{op:q.id}),T('stick',{op:q.id})]),G('',[e,T('anc',{op:e.id})]),G('',[T('cafe')])],
+folders:[{id:1,name:'あとで整理'},{id:2,name:'毎朝見る'},{id:3,name:'買いもの'},{id:4,name:'道具'}],
+marks:[{id:101,p:'sky',f:[2]},{id:102,p:'cafe',f:[2]},{id:103,p:'pad',f:[2]},{id:104,p:'mid',f:[3,4]},{id:105,p:'old',f:[4]},{id:106,p:'mt',f:[1]}],n:1000}};
+let S=first();
+const inF=f=>{const x=m=>{const k=(f.o||[]).indexOf(m.id);return k<0?1e9:k};return S.marks.filter(m=>m.f.includes(f.id)).sort((a,b)=>x(a)-x(b)||0)};
+const all=()=>S.groups.flatMap(g=>g.tabs),tab=i=>all().find(t=>t.id==i),gof=i=>S.groups.find(g=>g.tabs.some(t=>t.id==i)),now=()=>tab(S.cur),key=t=>t.hist[t.hi],P1=t=>pg(key(t)),gname=g=>g.name||P1(g.tabs[0]).t;
+const mk=(p,o={})=>({id:S.n++,hist:[p],hi:0,op:0,wait:0,strong:0,...o});
+function go(i){if(i!=S.cur){S.last=0;S.cur=i}const t=now();t.wait=0;S.view='page';S.ex=0;draw(1)}
+function nextTo(p,o){const g=gof(S.cur),at=x=>g.tabs.findIndex(t=>t.id==x);let k=at(S.cur);const l=at(S.last);if(l>k)k=l;const t=mk(p,{op:S.cur,wait:1,...o});g.tabs.splice(k+1,0,t);S.last=t.id;return t}
+function atEnd(p){const t=mk(p,{op:S.cur});S.groups.push({id:S.n++,name:'',tabs:[t]});go(t.id)}
+function visit(p){const t=now();t.hist=t.hist.slice(0,t.hi+1).concat(p);t.hi++;draw(1)}
+function canBack(){const t=now();return t.hi>0||!!tab(t.op)}
+function back(){const t=now();if(t.hi>0){t.hi--;draw(1)}else if(tab(t.op)){go(t.op);say('元のタブに戻りました')}}
+function clean(){S.groups=S.groups.filter(g=>g.tabs.length);if(!S.groups.length)S.groups.push({id:S.n++,name:'',tabs:[mk('sky')]});if(!tab(S.cur)){S.cur=S.groups.at(-1).tabs[0].id;S.last=0}}
+function closeTab(i){const g=gof(i),k=g.tabs.findIndex(t=>t.id==i),t=g.tabs[k],c=S.cur;if(g.tabs.length==1)return closeGroup(g.id);g.tabs.splice(k,1);if(c==i){S.cur=g.tabs[Math.min(k,g.tabs.length-1)].id;S.last=0}draw();say('タブを閉じました','元に戻す',()=>{const G=S.groups.find(x=>x.id==g.id);if(G)G.tabs.splice(k,0,t);else S.groups.push({id:S.n++,name:'',tabs:[t]});S.cur=c;draw()})}
+function closeGroup(i){const k=S.groups.findIndex(g=>g.id==i),g=S.groups[k],id=S.n++;S.closed.unshift({id,name:gname(g),ps:g.tabs.map(key)});S.groups.splice(k,1);clean();draw();say(g.tabs.length>1?'グループを閉じました':'タブを閉じました','元に戻す',()=>revive(id))}
+function revive(i){const c=S.closed.find(x=>x.id==i);if(!c)return;S.closed=S.closed.filter(x=>x!=c);openAll(c.name,c.ps)}
+function openAll(name,ps){const ts=ps.map((p,k)=>mk(p,{wait:k?1:0}));ts.forEach((t,k)=>{if(k)t.op=ts[0].id});ts[0].op=S.cur;S.groups.push({id:S.n++,name:ps.length>1?name:'',tabs:ts});shut();go(ts[0].id);if(ps.length>1)say(`${ps.length}個を1つのグループで開きました`,'一覧',()=>{S.view='tabs';draw()})}
+function keep(g,mode){const nm=gname(g);let f=S.folders.find(x=>x.name==nm);if(f&&!mode)return dlg(`<h3>同じ名前のフォルダがあります</h3><p class="note">${esc(nm)}</p><div class="acts"><button class="pill p" data-a="keep" data-i="${g.id}" data-m="over">上書き</button><button class="pill" data-a="keep" data-i="${g.id}" data-m="new">新しく作る</button></div>`);
+if(f&&mode=='over'){S.marks.forEach(m=>m.f=m.f.filter(x=>x!=f.id));S.marks=S.marks.filter(m=>m.f.length)}else{f={id:S.n++,name:mode=='new'?nm+' 2':nm};S.folders.push(f)}
+f.o=g.tabs.map(t=>{let m=S.marks.find(x=>x.p==key(t));if(!m){m={id:S.n++,p:key(t),f:[]};S.marks.push(m)}if(!m.f.includes(f.id))m.f.push(f.id);return m.id});shut();draw();say('グループをフォルダに保存しました','タブも閉じる',()=>closeGroup(g.id))}
+let tt;function say(m,b,f){const e=$('toast');e.innerHTML=`<span>${esc(m)}</span>`+(b?`<button>${esc(b)}</button>`:'');e.classList.add('show');if(b)e.querySelector('button').onclick=()=>{e.classList.remove('show');f()};clearTimeout(tt);tt=setTimeout(()=>e.classList.remove('show'),b?6000:2600)}
+const soon=()=>{shut();say('この見本では、まだ動きません')};
+let onShut=null;function shut(){$('shade').classList.remove('show');const f=onShut;onShut=null;if(f)f()}
+function shade(h){onShut=null;$('toast').classList.remove('show');$('shade').innerHTML=h;$('shade').classList.add('show')}
+const dlg=h=>shade(`<div class="dlg" role="dialog">${h}</div>`),sheet=h=>shade(`<div class="sheet" role="dialog">${h}</div>`);
+function pop(x,y,items){const r=$('app').getBoundingClientRect(),h=items.length*47+8;x=Math.max(10,Math.min(x-r.left-118,r.width-246));y-=r.top;y=y+18+h>r.height-10?Math.max(10,y-h-18):y+18;shade(`<div class="pop" role="menu" style="left:${x}px;top:${y}px">${items.map(([i,t],k)=>`<button role="menuitem" data-k="${k}">${ic(i)}${esc(t)}</button>`).join('')}</div>`);$('shade').querySelectorAll('[data-k]').forEach(b=>b.onclick=e=>{e.stopPropagation();shut();items[b.dataset.k][2]()})}
+const icon=(p,c='')=>`<span class="ic ${c}">${art(p.k)}</span>`;
+const rich=s=>esc(s).replace(/\[(\w+)\|([^\]]+)\]/g,(_,k,t)=>`<button class="lk" data-a="link" data-h="link" data-p="${k}">${t}</button>`);
+function drawPage(top){const t=now(),p=P1(t);$('page').innerHTML=p.dead?`<div class="hero">${art(p.k)}</div><article><h2>${p.t}</h2><p class="m">${p.h}</p><p>このサイトは、もう開けません。題名と画像は、ブックマークしたときのまま残っています。</p></article>`:
+`<div class="hero">${art(p.k)}</div><article style="font-size:${S.size}px"><h2>${esc(p.t)}</h2><p class="m">${p.s}</p>${p.b.map((b,i)=>`<p>${rich(b)}</p>`+(i==0&&p.h!='kinkyu-prize.example'?`<button class="ad" data-a="ad"><span>おめでとうございます！今すぐ受け取る<small>広告の例。押してみてください</small></span></button>`:'')).join('')}${p.l.length?`<div class="more"><h3>${key(t)[0]=='?'?'結果':'続けて読む'}</h3>${p.l.map(k=>`<button class="lk" data-a="link" data-h="link" data-p="${k}">${P[k].t}</button>`).join('')}</div>`:''}<p class="note">サイトと記事は、見本のための架空のものです。</p></article>`;
+if(top){$('page').scrollTop=0;$('app').classList.remove('slim')}
+const mkd=S.marks.some(m=>m.p==key(t));
+$('top').innerHTML=`<div id="url"><button class="b shield ${t.strong?'on':''}" data-a="shield" aria-pressed="${!!t.strong}" aria-label="移動ブロック">${ic('shield')}</button><button class="h" data-a="url">${p.h}</button><button class="b" data-a="mark" aria-label="ブックマークに追加"${mkd?' style="color:var(--ac)"':''}>${ic('mark')}</button><button class="b" data-a="soon" aria-label="共有">${ic('share')}</button></div><button class="b" data-a="pmenu" aria-label="このページの操作">${ic('dots')}</button>`;
+$('bot').innerHTML=`<button data-a="back" data-h="back" aria-label="戻る" ${canBack()?'':'disabled'}>${ic('back')}</button><button data-a="menu" aria-label="メニュー">${ic('menu')}</button><button data-a="tabs" aria-label="タブ一覧"><span class="cnt">${all().length}</span></button><button data-a="books" aria-label="ブックマーク一覧">${ic('book')}</button><button class="plus" data-a="plus" data-h="plus" aria-label="新しいタブで検索">${ic('plus')}</button>`}
+const face=t=>{const p=P1(t);return`<span class="card"><span class="pic">${art(p.k)}</span><span class="t">${esc(p.t)}</span>${t.wait?'<span class="wait">未読み込み</span>':''}</span>`};
+function drawTabs(){const cg=gof(S.cur);$('over').innerHTML=`<div class="hd"><h2>タブ ${all().length}</h2><button class="pill p" data-a="page">完了</button></div><div class="sc"><div class="grid">${S.groups.map(g=>{const m=g.tabs.length>1,o=m&&(g==cg||g.id==S.ex);
+if(o)return`<div class="open" data-g="${g.id}"><header><b>${esc(gname(g))}</b><button class="b" data-a="keep" data-i="${g.id}" aria-label="フォルダに保存">${ic('fold')}</button><button class="b" data-a="cg" data-i="${g.id}" aria-label="グループを閉じる">${ic('x')}</button></header><div class="grid">${g.tabs.map(t=>`<div class="cell ${t.id==S.cur?'now':''}" data-t="${t.id}"><button style="width:100%" data-a="open" data-h="tab" data-i="${t.id}">${face(t)}</button><button class="x" data-a="ct" data-i="${t.id}" aria-label="閉じる">${ic('x')}</button><i class="mk"></i></div>`).join('')}</div></div>`;
+const t=g.tabs[0];return`<div class="cell ${m?'stack':''} ${t.id==S.cur?'now':''}" data-s="${g.id}"><button style="width:100%" data-a="${m?'ex':'open'}" data-h="stack" data-i="${m?g.id:t.id}">${face(t)}</button>${m?`<span class="num">${g.tabs.length}</span>`:''}<button class="x" data-a="cg" data-i="${g.id}" aria-label="閉じる">${ic('x')}</button><i class="mk"></i></div>`}).join('')}</div></div>`}
+function drawBooks(){const f=S.folders.find(x=>x.id==S.folder);if(!f){$('over').innerHTML=`<div class="hd"><h2>ブックマーク</h2><button class="pill p" data-a="page">完了</button></div><div class="sc">${S.folders.map(f=>{const c=S.marks.filter(m=>m.f.includes(f.id)).length;return`<button class="row" data-a="folder" data-i="${f.id}">${ic('fold')}<span class="g">${esc(f.name)}<small>${c}件</small></span></button>`}).join('')}<p class="note">フォルダを開くと、まとめて開くボタンがあります。</p></div>`;return}
+const ms=inF(f);
+$('over').innerHTML=`<div class="hd"><button class="b" style="margin-left:-12px" data-a="folder" data-i="0" aria-label="フォルダ一覧へ">${ic('back')}</button><h2>${esc(f.name)}</h2><button class="b" data-a="cards" aria-label="${S.cards?'リスト表示にする':'カード表示にする'}">${ic(S.cards?'list':'grid')}</button><button class="pill p" data-a="all" ${ms.length?'':'disabled'}>全部開く</button></div><div class="sc">${S.cards?`<div class="grid">${ms.map(m=>{const p=pg(m.p);return`<button class="cell" data-a="bm" data-h="bm" data-i="${m.id}"><span class="card"><span class="pic">${art(p.k)}</span><span class="t" style="padding-top:16px;height:58px">${esc(p.t)}</span>${icon(p,'s')}</span>${p.dead?'<small class="dead">閉鎖したサイト</small>':''}</button>`}).join('')}</div>`:ms.map(m=>{const p=pg(m.p);return`<button class="row" data-a="bm" data-h="bm" data-i="${m.id}">${icon(p)}<span class="g">${esc(p.t)}<small>${p.dead?'閉鎖したサイト、':''}${p.h}${m.f.length>1?`、${m.f.length}つのフォルダ`:''}</small></span></button>`}).join('')}${ms.length?'':'<p class="note">まだ何も入っていません。</p>'}</div>`}
+function drawFind(){$('over').innerHTML=`<div class="hd"><h2>${S.inGroup?'今のグループに追加':'新しいタブ'}</h2><button class="pill" data-a="page">やめる</button></div><div class="sc"><form id="ff"><input id="q" type="search" enterkeyhint="search" autocomplete="off" placeholder="検索、またはURLを入力" aria-label="検索、またはURLを入力"></form><div class="eng">${['標準','動画','買いもの','辞典'].map(e=>`<button class="pill ${e==S.engine?'on':''}" data-a="eng" data-i="${e}">${e}</button>`).join('')}</div>${['sky','pad','cafe'].map(k=>`<button class="row" data-a="pick" data-p="${k}">${icon(P[k])}<span class="g">${P[k].t}<small>${P[k].h}</small></span></button>`).join('')}</div>`;
+$('ff').onsubmit=e=>{e.preventDefault();const v=$('q').value.trim();if(v)pick('?'+v)};$('q').focus()}
+function pick(p){if(S.inGroup){const t=nextTo(p,{wait:0});go(t.id)}else atEnd(p)}
+function draw(top){drawPage(top);const v=S.view;if(v!='page')$('app').classList.remove('slim');$('over').classList.toggle('show',v!='page');if(v=='tabs'){const s=$('over').querySelector('.sc')?.scrollTop;drawTabs();if(s)$('over').querySelector('.sc').scrollTop=s}else if(v=='books')drawBooks();else if(v=='find')drawFind();else $('over').innerHTML='';
+}
+function markBox(m){const rows=()=>S.folders.filter(f=>f.id!=1).map(f=>`<button class="row ${m.f.includes(f.id)?'on':''}" role="checkbox" aria-checked="${m.f.includes(f.id)}" data-a="tick" data-i="${f.id}"><span class="chk">${ic('ok')}</span><span class="g">${esc(f.name)}</span></button>`).join('');
+dlg(`<h3>ブックマークに追加しました</h3><p class="note">フォルダはいくつでも選べます。選ばなければ「あとで整理」に入ります。</p><div id="ticks">${rows()}</div><form id="nf" style="display:flex;gap:8px;margin-top:12px"><input id="nn" placeholder="新規フォルダ名" aria-label="新規フォルダ名" autocomplete="off"><button class="pill">作成</button></form><div class="acts"><button class="pill p" data-a="shut">完了</button><button class="pill" data-a="unmark" data-i="${m.id}">ブックマークを削除</button></div>`);
+box=i=>{m.f=m.f.includes(i)?m.f.filter(x=>x!=i):m.f.filter(x=>x!=1).concat(i);$('ticks').innerHTML=rows()};
+$('nf').onsubmit=e=>{e.preventDefault();const v=$('nn').value.trim();if(!v)return;const f={id:S.n++,name:v};S.folders.push(f);$('nn').value='';box(f.id)};
+onShut=()=>{if(!S.marks.includes(m))return;if(!m.f.length)m.f=[1];draw();say(m.f.map(i=>S.folders.find(f=>f.id==i).name).join('、')+' に入れました')}}
+let box;
+const tips=['記事の中のリンクを長押しして、「新規タブで開く」を3回。タブ一覧で並び順を見る。','別のタブに移ってから戻り、もう1つ開いて順番を比べる。','派生タブで「戻る」を押すと、元のタブに帰る。','タブ一覧で、長押ししたまま動かして並べ替える。重ねるとグループになる。','グループをフォルダに保存し、ブックマークから「全部開く」。','黄色い広告を押す。URL欄の盾をオンにして、別サイトのリンクも試す。','下に読み進めて、バーの隠れ方を見る。'];
+const act={
+back,tabs(){S.view='tabs';S.ex=0;draw();const o=$('over').querySelector('.sc'),e=o.querySelector('.now');if(e)o.scrollTop=Math.max(0,e.getBoundingClientRect().top-o.getBoundingClientRect().top-o.clientHeight/3)},books(){S.view='books';S.folder=0;draw()},page(){S.view='page';draw()},plus(){S.view='find';S.inGroup=0;draw()},url(){if($('app').classList.contains('slim'))$('app').classList.remove('slim');else act.plus()},soon,shut,
+shield(){const t=now();t.strong=t.strong?0:1;drawPage();say(t.strong?'強いブロックをオン。このタブは同じサイトの中だけ動けます':'普段のブロックに戻しました')},
+link(d){const t=now(),p=pg(d.p);if(t.strong&&p.h!=P1(t).h)return say('別サイトへの移動を止めました','今回だけ開く',()=>visit(d.p));visit(d.p)},
+ad(){say('広告からの移動を止めました','開く',()=>visit('ad'))},
+open(d){go(+d.i)},ex(d){S.ex=+d.i;draw()},ct(d){closeTab(+d.i)},cg(d){closeGroup(+d.i)},keep(d){keep(S.groups.find(g=>g.id==d.i),d.m)},
+folder(d){S.folder=+d.i;draw()},cards(){S.cards=S.cards?0:1;draw()},all(){const f=S.folders.find(x=>x.id==S.folder);openAll(f.name,inF(f).map(m=>m.p))},bm(d){atEnd(S.marks.find(m=>m.id==d.i).p)},
+eng(d){S.engine=d.i;const v=$('q').value;draw();$('q').value=v},pick(d){pick(d.p)},
+mark(){let m=S.marks.find(x=>x.p==key(now()));if(!m){m={id:S.n++,p:key(now()),f:[]};S.marks.push(m)}markBox(m);drawPage()},tick(d){box(+d.i)},unmark(d){S.marks=S.marks.filter(m=>m.id!=d.i);shut();draw();say('ブックマークを削除しました')},
+pmenu(){const t=now();sheet(`<h3>このページ</h3><div class="tiles">${[['find','ページ内検索'],['lang','翻訳'],['copy','URLをコピー','copy'],['text','文字サイズ','size'],['hide','項目を非表示'],['cam','全体スクショ'],['save','ページ保存'],['app','アプリで開く'],['go','進む',t.hi<t.hist.length-1?'fwd':'nofwd']].map(([i,n,a])=>`<button data-a="${a||'soon'}">${ic(i)}${n}</button>`).join('')}</div>`)},
+copy(){shut();say('URLをコピーしました(見本の表示です)')},size(){S.size=S.size>=22?14:S.size+2;const y=$('page').scrollTop;drawPage();$('page').scrollTop=y},fwd(){shut();now().hi++;draw(1)},nofwd(){shut();say('進む先のページはありません')},
+menu(){sheet(`<h3>メニュー</h3>${[['tip','試せること','tips'],['time','最近閉じたタブとグループ','closed'],['user','プロフィール切り替え'],['two','2画面'],['save','保存したページ'],['code','JavaScript'],['gear','設定'],['undo','見本を最初に戻す','reset']].map(([i,n,a])=>`<button class="row" data-a="${a||'soon'}">${ic(i)}<span class="g">${n}</span></button>`).join('')}`)},
+tips(){dlg(`<h3>試せること</h3><ol style="padding-inline-start:1.3em;margin:0">${tips.map(t=>`<li style="margin:8px 0;font-size:15px">${t}</li>`).join('')}</ol><div class="acts"><button class="pill p" data-a="shut">閉じる</button></div>`)},
+closed(){sheet(`<h3>最近閉じたタブとグループ</h3>${S.closed.map(c=>`<button class="row" data-a="revive" data-i="${c.id}">${ic(c.ps.length>1?'tab':'time')}<span class="g">${esc(c.name)}<small>${c.ps.length}個のタブ</small></span></button>`).join('')||'<p class="note">まだありません。タブ一覧でグループを閉じると、ここに残ります。</p>'}`)},
+revive(d){revive(+d.i)},reset(){shut();S=first();draw(1);say('最初の状態に戻しました')}};
+const hold={
+link(d,e,el){el.classList.add('held');const p=d.p,un=f=>()=>{draw();f()};pop(e.clientX,e.clientY,[['tab','新規タブで開く',()=>{const t=nextTo(p);drawPage();say('裏で開きました','見る',()=>go(t.id))}],['go','開いてすぐ移動',()=>go(nextTo(p).id)],['mark','ブックマークに追加',()=>{let m=S.marks.find(x=>x.p==p);if(!m){m={id:S.n++,p,f:[]};S.marks.push(m)}markBox(m)}],['copy','URLをコピー',act.copy],['share','共有',soon]]);onShut=()=>el.classList.remove('held')},
+back(d,e){const t=now(),L=[];if(t.hi<t.hist.length-1)L.push(['go','進む: '+pg(t.hist[t.hi+1]).t.slice(0,11),act.fwd]);for(let i=t.hi-1;i>=0;i--)L.push(['back',pg(t.hist[i]).t.slice(0,14),()=>{t.hi=i;draw(1)}]);if(tab(t.op))L.push(['tab','元のタブへ',()=>go(t.op)]);if(L.length)pop(e.clientX,e.clientY,L)},
+plus(d,e){pop(e.clientX,e.clientY,[['tab','今のグループに追加して検索',()=>{S.view='find';S.inGroup=1;draw()}],['plus','新しいタブで検索',act.plus]])},
+bm(d,e){const m=S.marks.find(x=>x.id==d.i);pop(e.clientX,e.clientY,[['tab','今のグループで開く',()=>go(nextTo(m.p).id)],['plus','右端に開く',()=>atEnd(m.p)],['fold','フォルダを選ぶ',()=>markBox(m)],['x','このフォルダから外す',()=>{m.f=m.f.filter(x=>x!=S.folder);if(!m.f.length)m.f=[1];draw()}],['x','完全に削除',()=>{S.marks=S.marks.filter(x=>x!=m);draw()}]])},
+tab(d,e){const i=+d.i,g=gof(i);pop(e.clientX,e.clientY,[['go','このタブを見る',()=>go(i)],['tab','グループから外す',()=>{move(i,null)}],['x','閉じる',()=>closeTab(i)]])},
+stack(d,e,el){const g=S.groups.find(x=>x.id==el.closest('[data-s]').dataset.s);pop(e.clientX,e.clientY,[['fold','フォルダに保存',()=>keep(g)],['x','閉じる',()=>closeGroup(g.id)]])}};
+function move(i,to){const g=gof(i),t=g.tabs.find(x=>x.id==i),k=S.groups.indexOf(g);S.last=0;g.tabs=g.tabs.filter(x=>x!=t);if(to)to(t);else S.groups.splice(k+1,0,{id:S.n++,name:'',tabs:[t]});clean();draw()}
+function drop(src,tg,where){const sid=+src.dataset.t||0,sg=S.groups.find(g=>g.id==src.dataset.s),T=+tg.dataset.t||0,G=S.groups.find(g=>g.id==(tg.dataset.s||tg.dataset.g))||(T&&gof(T));if(!G||G==sg)return;S.last=0;
+const put=ts=>{if(T&&where!='join'){const k=G.tabs.findIndex(t=>t.id==T);G.tabs.splice(k+(where=='aft'?1:0),0,...ts)}else G.tabs.push(...ts)};
+if(T||where=='join'){if(sid==T&&sid)return;if(sid){if(where=='join'&&gof(sid)==G)where='aft';move(sid,t=>put([t]))}else{S.groups=S.groups.filter(g=>g!=sg);put(sg.tabs);draw()}}
+else{const it=g=>{S.groups=S.groups.filter(x=>x!=g);S.groups.splice(S.groups.indexOf(G)+(where=='aft'?1:0),0,g);draw()};if(sid){const o=gof(sid),t=tab(sid);o.tabs=o.tabs.filter(x=>x!=t);it({id:S.n++,name:'',tabs:[t]});clean();draw()}else it(sg)}}
+let H=null,skip=0;const app=$('app');
+const unmark=()=>app.querySelectorAll('.bef,.aft,.join').forEach(e=>e.classList.remove('bef','aft','join'));
+function end(ok){if(!H)return;clearTimeout(H.t);const h=H;H=null;if(h.fly){h.fly.remove();unmark();h.cell.classList.remove('lift');if(ok&&h.tg)drop(h.cell,h.tg,h.w)}else if(ok&&h.held)hold[h.el.dataset.h](h.el.dataset,h,h.el)}
+app.addEventListener('pointerdown',e=>{skip=0;const el=e.target.closest('[data-h]');if(!el||el.disabled||e.button)return;const cell=el.closest('[data-t],[data-s]');H={el,cell,clientX:e.clientX,clientY:e.clientY};H.t=setTimeout(()=>{if(!H)return;skip=1;H.held=1;try{navigator.vibrate&&navigator.vibrate(12)}catch{}if(cell)cell.style.transform='scale(1.04)';else end(1)},430)});
+app.addEventListener('pointermove',e=>{if(!H)return;const far=Math.hypot(e.clientX-H.clientX,e.clientY-H.clientY)>9;if(!H.held){if(far){clearTimeout(H.t);H=null}return}if(!H.cell||(!far&&!H.fly))return;const r=app.getBoundingClientRect();
+if(!H.fly){H.cell.style.transform='';const c=H.cell.getBoundingClientRect();H.dx=H.clientX-c.left;H.dy=H.clientY-c.top;H.fly=H.cell.cloneNode(true);H.fly.classList.add('fly');H.fly.style.width=c.width+'px';app.append(H.fly);H.cell.classList.add('lift')}
+H.fly.style.left=e.clientX-r.left-H.dx+'px';H.fly.style.top=e.clientY-r.top-H.dy+'px';
+const sc=$('over').querySelector('.sc'),b=sc.getBoundingClientRect();if(e.clientY<b.top+50)sc.scrollTop-=9;else if(e.clientY>b.bottom-50)sc.scrollTop+=9;
+unmark();H.tg=null;const u=document.elementFromPoint(e.clientX,e.clientY),c=u&&(u.closest('[data-t],[data-s]')||u.closest('[data-g]'));if(!c||c==H.cell)return;H.tg=c;if(c.dataset.g){H.w='join';return}const q=c.getBoundingClientRect(),f=(e.clientX-q.left)/q.width,own=H.cell.dataset.t&&c.dataset.t&&gof(+H.cell.dataset.t)==gof(+c.dataset.t);H.w=own?(f<.5?'bef':'aft'):f<.26?'bef':f>.74?'aft':'join';c.classList.add(H.w)});
+app.addEventListener('pointerup',()=>{if(H&&H.cell)H.cell.style.transform='';end(1)});app.addEventListener('pointercancel',()=>{if(H&&H.cell)H.cell.style.transform='';end(0)});
+app.addEventListener('touchmove',e=>{if(H&&H.held)e.preventDefault()},{passive:false});
+app.addEventListener('contextmenu',e=>{if(e.target.tagName!='INPUT')e.preventDefault()});
+app.addEventListener('click',e=>{if(skip){skip=0;e.preventDefault();return}if(e.target==$('shade'))return shut();const b=e.target.closest('[data-a]');if(b&&!b.disabled)act[b.dataset.a](b.dataset)});
+let y0=0;$('page').addEventListener('scroll',()=>{const p=$('page'),y=p.scrollTop,d=y-y0;if(Math.abs(d)<8)return;if(y+p.clientHeight<p.scrollHeight-30||d>0)app.classList.toggle('slim',d>0&&y>60);y0=y},{passive:true});
+$('tips').innerHTML=tips.map(t=>`<li>${t}</li>`).join('');
+window.claude?.hot?.snapshot?.(()=>S);
+const start=d=>{if(d&&d.groups)S=d;draw(1);say('リンクを長押ししてみてください','試せること',act.tips)};
+if(window.claude?.hot?.ready)window.claude.hot.ready(start);else start(window.claude?.hot?.data);
+}
+</script>
+</body>
+</html>
