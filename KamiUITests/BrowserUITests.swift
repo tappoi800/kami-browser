@@ -303,9 +303,11 @@ final class BrowserUITests: XCTestCase {
         Thread.sleep(forTimeInterval: 1)
         shot("27-whole-page")
         app.buttons["viewer-back"].tap()
+        XCTAssertTrue(app.buttons["viewer-back"].waitForNonExistence(timeout: 5), "the viewer does not close")
         XCTAssertTrue(app.buttons["タブ一覧"].waitForExistence(timeout: 5))
 
         pageMenu("ページを保存")
+        shot("28-keeping")
         openWhenDone("ページを保存しました")
         XCTAssertTrue(app.staticTexts["viewer-title"].waitForExistence(timeout: 6))
         XCTAssertTrue(see("テストの入口"), "the kept page shows nothing")
@@ -315,6 +317,7 @@ final class BrowserUITests: XCTestCase {
         shot("29-kept-page-reading")
         app.swipeDown()
         app.buttons["viewer-back"].tap()
+        XCTAssertTrue(app.buttons["viewer-back"].waitForNonExistence(timeout: 5), "the viewer does not close")
 
         // The list in the menu opens it too.
         openMenu("保存ページ")
@@ -330,7 +333,10 @@ final class BrowserUITests: XCTestCase {
 
     private func openWhenDone(_ text: String) {
         let label = app.staticTexts.matching(NSPredicate(format: "identifier == 'notice' AND label CONTAINS %@", text)).firstMatch
-        XCTAssertTrue(label.waitForExistence(timeout: 60), "no notice: \(text)")
+        guard label.waitForExistence(timeout: 60) else {
+            shot("99-no-notice")
+            return XCTFail("no notice: \(text)")
+        }
         app.buttons["notice-action"].tap()
     }
 

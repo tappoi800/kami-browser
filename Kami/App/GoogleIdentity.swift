@@ -80,6 +80,6 @@ final class GoogleIdentity: NSObject, ASWebAuthenticationPresentationContextProv
     }
 
     func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
-        UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.windows.first(where: \.isKeyWindow) }.first ?? ASPresentationAnchor()
+        UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.ownWindow }.first ?? ASPresentationAnchor()
     }
 }

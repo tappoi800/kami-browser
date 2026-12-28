@@ -8,6 +8,8 @@ final class Toast {
 
     private final class PassingWindow: UIWindow {
         weak var bubble: UIView?
+        // A tap on a notice would make it the key window, and what opens next would open in here, out of reach.
+        override var canBecomeKey: Bool { false }
         override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
             guard let bubble, bubble.alpha > 0.1 else { return false }
             return bubble.convert(bubble.bounds, to: self).insetBy(dx: 0, dy: -5).contains(point)

@@ -9,6 +9,10 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      only:
+        description: "UI tests to run, by name with spaces between (empty: everything)"
+        default: ""
 
 permissions:
   contents: read
@@ -62,6 +66,7 @@ jobs:
         run: nohup python3 -m http.server 8123 --bind 0.0.0.0 --directory KamiUITests/site > /dev/null 2>&1 &
 
       - name: Unit tests
+        if: ${{ !inputs.only }}
         run: |
           set -o pipefail
           xcodebuild test-without-building -project Kami.xcodeproj -scheme Kami -only-testing:KamiTests \
@@ -70,13 +75,18 @@ jobs:
 
       - name: UI tests
         if: ${{ !cancelled() }}
+        env:
+          ONLY: ${{ inputs.only }}
         run: |
           set -o pipefail
+          TESTS=()
+          for name in $ONLY; do TESTS+=("-only-testing:KamiUITests/BrowserUITests/$name"); done
+          [ ${#TESTS[@]} -gt 0 ] || TESTS=(-only-testing:KamiUITests)
           xcrun simctl bootstatus "$UDID" -b
           # Typed text must reach the field: no hardware keyboard, no first-use keyboard tips.
           defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool false
           xcrun simctl spawn "$UDID" defaults write com.apple.keyboard.preferences DidShowContinuousPathIntroduction -bool true
-          xcodebuild test-without-building -project Kami.xcodeproj -scheme Kami -only-testing:KamiUITests \
+          xcodebuild test-without-building -project Kami.xcodeproj -scheme Kami "${TESTS[@]}" \
             -destination "platform=iOS Simulator,id=$UDID" -derivedDataPath build/DerivedData \
             | tee /tmp/ui-tests.log | grep -E "error: |Test Case.*(passed|failed)|Executed|\*\* "
 

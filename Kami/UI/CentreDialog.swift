@@ -33,7 +33,7 @@ extension CentreDialog where Content == AnyView {
     @MainActor
     static func show<V: View>(_ view: V, browser: Browser, after: @escaping () -> Void = {}) {
         guard let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first,
-              var top = scene.windows.first(where: \.isKeyWindow)?.rootViewController else { return }
+              var top = scene.ownWindow?.rootViewController else { return }
         while let next = top.presentedViewController, !next.isBeingDismissed { top = next }
         weak var shown: UIViewController?
         var closed = false

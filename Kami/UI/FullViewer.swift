@@ -21,7 +21,7 @@ final class FullViewer: UIViewController {
 
     static func show(_ content: Content, browser: Browser) {
         guard let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first,
-              var top = scene.windows.first(where: \.isKeyWindow)?.rootViewController else { return }
+              var top = scene.ownWindow?.rootViewController else { return }
         while let next = top.presentedViewController, !next.isBeingDismissed { top = next }
         let viewer = FullViewer(content, browser: browser)
         viewer.modalPresentationStyle = .fullScreen
