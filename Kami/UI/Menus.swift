@@ -25,7 +25,7 @@ struct MainMenu: View {
                         } else {
                             Button { browser.endSplit(); dismiss() } label: { Label("1画面に戻す", systemImage: "rectangle") }
                         }
-                        NavigationLink { KeptView(leave: { dismiss() }) } label: { Label("保存ページ", systemImage: "archivebox") }
+                        NavigationLink { KeptView() } label: { Label("保存ページ", systemImage: "archivebox") }
                         NavigationLink { ShotsView() } label: { Label("全体スクショ", systemImage: "camera.viewfinder") }
                         if browser.isLocked { NavigationLink { DownloadsView() } label: { Label("ダウンロード", systemImage: "arrow.down.circle") } }
                     }
@@ -316,6 +316,7 @@ struct PageMenu: View {
     struct Actions {
         var find = {}, reload = {}, forward = {}, copy = {}, app = {}, desktop = {}, stopped = {}
         var translate = {}, hide = {}, shoot = {}, keep = {}, keepGroup = {}
+        var shootSeen = {}, keepSeen = {}, stopWork = {}
         var zoom: (Int) -> Void = { _ in }
     }
 
@@ -323,6 +324,8 @@ struct PageMenu: View {
     var canGoForward: Bool
     var stopped: Int
     var isTranslated: Bool
+    /// Something is being saved in the background.
+    var isWorking: Bool
     var url: URL?
     var actions: Actions
     @EnvironmentObject private var browser: Browser
@@ -346,10 +349,15 @@ struct PageMenu: View {
                     tile(isTranslated ? "元の言葉に戻す" : "日本語に翻訳", "character.bubble", actions.translate)
                     tile("項目を消す", "eye.slash", actions.hide)
                     tile("全体スクショ", "camera.viewfinder", actions.shoot)
+                        .contextMenu { Button("見たまま撮る（画面を使います）", systemImage: "eye") { go(actions.shootSeen) } }
                     tile("ページを保存", "archivebox", actions.keep)
+                        .contextMenu { Button("見たまま保存（画面を使います）", systemImage: "eye") { go(actions.keepSeen) } }
                     if browser.session.currentGroup.tabs.count > 1 {
                         tile("グループを保存（\(browser.session.currentGroup.tabs.count)）", "square.stack", actions.keepGroup)
                     }
+                }
+                if isWorking {
+                    Button(role: .destructive) { go(actions.stopWork) } label: { Label("裏の保存をやめる", systemImage: "stop.circle") }
                 }
                 HStack {
                     Text("文字サイズ")
@@ -379,12 +387,14 @@ struct PageMenu: View {
         actions.zoom(browser.settings.zoom)
     }
 
+    private func go(_ run: @escaping () -> Void) {
+        dismiss()
+        // After the sheet has gone: some of these need the page on screen.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45, execute: run)
+    }
+
     private func tile(_ name: String, _ symbol: String, _ run: @escaping () -> Void) -> some View {
-        Button {
-            dismiss()
-            // After the sheet has gone: some of these need the page on screen.
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.45, execute: run)
-        } label: {
+        Button { go(run) } label: {
             VStack(spacing: 7) {
                 Image(systemName: symbol).font(.system(size: 20))
                 Text(name).font(.caption).multilineTextAlignment(.center)

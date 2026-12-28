@@ -26,6 +26,22 @@ final class BrowserViewController: UIViewController {
     private var backAfter = Date.distantPast
     private var picker: PickPanel?
     private var work: (task: WholePage, cover: WorkCover)?
+    private lazy var backstage: Backstage = {
+        let backstage = Backstage(makePage: { [browser] in
+            let page = browser.pool.loosePage()
+            page.webView.pageZoom = CGFloat(browser.settings.zoom) / 100
+            return page
+        }, size: { [weak self] in
+            // As between the bars. One height for all, whatever the bars do meanwhile.
+            guard let self else { return CGSize(width: 390, height: 700) }
+            let safe = view.safeAreaInsets
+            return CGSize(width: view.bounds.width, height: max(300, view.bounds.height - safe.top - TopBar.height - BottomBar.height(over: safe.bottom)))
+        })
+        backstage.progress = { [weak self] in self?.bottom.show(work: $0) }
+        return backstage
+    }()
+    /// UIKit does not hold on to it.
+    private var sheetMaker: EdgeSheet.Maker?
 
     init(browser: Browser, profiles: Profiles) {
         self.browser = browser
@@ -91,7 +107,7 @@ final class BrowserViewController: UIViewController {
             return presentedViewController != nil || slim || full ? max(safe, 8) : BottomBar.height(over: safe)
         }
         browser.shown.sink { [weak self] in self?.showCurrent() }.store(in: &bag)
-        browser.notices.sink { [weak self] in self?.toast.show($0, in: self?.view.window?.windowScene) }.store(in: &bag)
+        browser.notices.sink { [weak self] in self?.toast.show($0, in: UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first) }.store(in: &bag)
         browser.objectWillChange.receive(on: RunLoop.main).sink { [weak self] in self?.refreshBars() }.store(in: &bag)
         profiles.objectWillChange.receive(on: RunLoop.main).sink { [weak self] in self?.paint() }.store(in: &bag)
     }
@@ -107,6 +123,7 @@ final class BrowserViewController: UIViewController {
     func leave() {
         picker?.removeFromSuperview()
         work?.task.stop()
+        backstage.stop()
         scrolling = nil
         bag = []
         if browser.pool.delegate === self { browser.pool.delegate = nil }
@@ -312,20 +329,27 @@ final class BrowserViewController: UIViewController {
 
     // MARK: Screens. All of them are sheets: pulling down past their top closes them.
 
-    private func present<Content: View>(_ content: Content, detents: [UISheetPresentationController.Detent] = [.large()]) {
+    /// `height`: lower than the whole screen at first; pulling it up makes it whole.
+    private func present<Content: View>(_ content: Content, height: ((CGFloat) -> CGFloat)? = nil) {
         let host = UIHostingController(rootView: content.environmentObject(browser).environmentObject(profiles))
         host.view.backgroundColor = Style.ground
-        presentSheet(host, detents: detents)
+        presentSheet(host, height: height)
     }
 
-    private func presentSheet(_ screen: UIViewController, detents: [UISheetPresentationController.Detent] = [.large()]) {
+    private func presentSheet(_ screen: UIViewController, height: ((CGFloat) -> CGFloat)? = nil) {
         setFull(false)
         setSlim(false)
         toast.hide()
-        screen.modalPresentationStyle = .pageSheet
-        screen.sheetPresentationController?.detents = detents
-        screen.sheetPresentationController?.prefersGrabberVisible = true
-        screen.sheetPresentationController?.preferredCornerRadius = 20
+        if let height {
+            let maker = EdgeSheet.Maker(height: height)
+            sheetMaker = maker
+            screen.modalPresentationStyle = .custom
+            screen.transitioningDelegate = maker
+        } else {
+            screen.modalPresentationStyle = .pageSheet
+            screen.sheetPresentationController?.prefersGrabberVisible = true
+            screen.sheetPresentationController?.preferredCornerRadius = 20
+        }
         let show = { self.present(screen, animated: true) }
         if presentedViewController != nil { dismiss(animated: true, completion: show) } else { show() }
     }
@@ -333,7 +357,8 @@ final class BrowserViewController: UIViewController {
     private func showTabs() {
         let open = { [weak self] in
             guard let self else { return }
-            presentSheet(TabGridViewController(browser: browser))
+            presentSheet(TabGridViewController(browser: browser, onNew: { [weak self] in self?.showSearch(.newTab) },
+                                                 onNewInGroup: { [weak self] in self?.showSearch(.inGroup) }))
         }
         if let page = shownPage { browser.takePicture(of: page, then: open) } else { open() }
     }
@@ -355,8 +380,7 @@ final class BrowserViewController: UIViewController {
 
     private func showMenu() {
         // High enough for every row, so that nothing hides below the edge.
-        let whole = UISheetPresentationController.Detent.custom { min($0.maximumDetentValue, 640) }
-        present(MainMenu(enter: { [weak self] in self?.enter($0) }), detents: [whole, .large()])
+        present(MainMenu(enter: { [weak self] in self?.enter($0) }), height: { _ in 680 })
     }
 
     func showRestore() { present(NavigationStack { RestoreView() }) }
@@ -378,7 +402,7 @@ final class BrowserViewController: UIViewController {
     private func showStopped() {
         guard let page = shownPage else { return }
         present(StoppedView(items: page.stopped.map { .init(url: $0.url, reason: $0.reason) }) { [weak self] in self?.openStopped($0, $1) },
-                detents: [.medium(), .large()])
+                height: { $0 * 0.55 })
     }
 
     private func openStopped(_ url: URL, _ reason: MoveBlock.Reason) {
@@ -418,11 +442,15 @@ final class BrowserViewController: UIViewController {
         actions.hide = { [weak self] in self?.startPicking(on: page) }
         actions.shoot = { [weak self] in self?.photograph(page) }
         actions.keep = { [weak self] in self?.keepPages(group: false) }
+        actions.shootSeen = { [weak self] in self?.photographSeen(page) }
+        actions.keepSeen = { [weak self] in self?.keepSeen(page) }
+        actions.stopWork = { [weak self] in self?.backstage.stop() }
         actions.keepGroup = { [weak self] in self?.keepPages(group: true) }
         actions.zoom = { page.webView.pageZoom = CGFloat($0) / 100 }
         actions.stopped = { [weak self] in self?.showStopped() }
         present(PageMenu(title: page.webView.title ?? "", canGoForward: page.webView.canGoForward,
-                         stopped: page.stopped.count, isTranslated: page.isTranslated, url: page.webView.url, actions: actions), detents: [.medium(), .large()])
+                         stopped: page.stopped.count, isTranslated: page.isTranslated, isWorking: backstage.isWorking,
+                         url: page.webView.url, actions: actions), height: { max(500, $0 * 0.62) })
     }
 
     private func bookmarkPage() {
@@ -511,69 +539,132 @@ extension BrowserViewController {
         work = nil
     }
 
+    // MARK: Saving, in the background or as seen
+
+    private func behind(_ name: String, _ pages: [Backstage.Page], each: @escaping (WebTab, WholePage, Backstage.Page) async throws -> Void,
+                        done: @escaping ([(page: Backstage.Page, error: Error)], Bool) -> Void) {
+        let new = backstage.add(.init(name: name, pages: pages, each: each, done: done))
+        guard new else { return browser.notices.send(.init(text: "今やっているところです")) }
+        browser.notices.send(.init(text: "裏で\(name)しています", action: "やめる") { [weak self] in self?.backstage.stop() })
+    }
+
     private func photograph(_ page: WebTab) {
-        guard work == nil, let url = page.webView.url else { return }
-        let job = begin("ページ全体を撮っています", on: page), id = UUID(), title = page.webView.title ?? ""
-        let shelf = browser.shots, browser = browser
+        guard let url = page.webView.url else { return }
+        let browser = browser, title = page.webView.title ?? ""
+        var shot: WholeShot?, cut = false
+        behind("撮影", [.init(url: url, title: title, desktop: page.wantsDesktop)], each: { page, work, _ in
+            (shot, cut) = try await Self.shoot(page, work, browser)
+        }, done: { [weak self, weak page] failed, _ in
+            if let shot { return Self.tell(shot, cut: cut, browser) }
+            if let first = failed.first { self?.offerSeen("撮れませんでした", first.error, title) { if let page { self?.photographSeen(page) } } }
+        })
+    }
+
+    /// The page on screen itself, with everything as it stands. Nothing else can be done meanwhile.
+    private func photographSeen(_ page: WebTab) {
+        guard work == nil, page === shownPage else { return }
+        let job = begin("ページ全体を撮っています", on: page), browser = browser
         Task {
             defer { endWork() }
             try? await Task.sleep(nanoseconds: 350_000_000)
             do {
-                let name = WholeShot(id: id, url: url, title: title, parts: 0)
-                let made = try await job.photograph { part, data in try shelf.vault.write(data, as: name.name(part)) }
-                try shelf.add(WholeShot(id: id, url: url, title: title, parts: made.parts))
-                browser.notices.send(.init(text: made.cut ? "長いページなので、途中までを保存しました" : "アプリの中に保存しました", action: "見る") { [weak self] in
-                    self?.present(NavigationStack { ShotsView() })
-                })
-            } catch {
-                for file in shelf.vault.names where file.hasPrefix(id.uuidString) { shelf.vault.remove(file) }
-                browser.notices.send(.init(text: error is WholePage.Trouble ? error.localizedDescription : "撮れませんでした"))
-            }
+                let (shot, cut) = try await Self.shoot(page, job, browser)
+                Self.tell(shot, cut: cut, browser)
+            } catch { browser.notices.send(.init(text: error is WholePage.Trouble ? error.localizedDescription : "撮れませんでした")) }
         }
     }
 
-    private func keepPages(group: Bool) {
-        guard work == nil, let shown = shownPage else { return }
-        let browser = browser, shelf = browser.kept
-        let home = browser.session.currentGroup
-        let tabs = group ? home.tabs.filter { ["http", "https"].contains($0.url?.scheme ?? "") } : [browser.session.current]
-        let set = group ? UUID() : nil, setName = group ? home.displayName : nil
-        var job = begin("保存しています", on: shown)
-        Task {
-            defer {
-                endWork()
-                showCurrent()
-            }
-            try? await Task.sleep(nanoseconds: 350_000_000)
-            var made = 0, stopped = false
-            for (i, tab) in tabs.enumerated() {
-                let page = browser.pool.page(for: tab)
-                page.isBusy = true
-                defer { page.isBusy = false }
-                if page !== shown {
-                    job = begin("保存しています（\(i + 1)/\(tabs.count)）", on: page)
-                    // Pages only lay out and load fully on a screen: this one lies under the cover for a moment.
-                    stage.show([page.webView], active: 0)
-                }
-                guard await WholePage.ready(page), let url = page.webView.url else { continue }
-                do {
-                    let data = try await job.archive()
-                    let item = KeptPage(url: url, title: page.webView.title ?? tab.displayTitle, set: set, setName: setName)
-                    try shelf.vault.write(data, as: item.page)
-                    if let picture = await browser.look(of: page)?.jpegData(compressionQuality: 0.75) { try? shelf.vault.write(picture, as: item.picture) }
-                    try shelf.add(item)
-                    made += 1
-                } catch WholePage.Trouble.stopped {
-                    stopped = true
-                    break
-                } catch { continue }
-            }
-            let text = made == tabs.count ? (group ? "グループの\(made)ページを保存しました" : "ページを保存しました")
-                : stopped ? "やめました（\(made)ページは保存済み）" : "\(tabs.count)ページのうち\(made)ページを保存しました"
-            browser.notices.send(.init(text: text, action: made > 0 ? "見る" : nil) { [weak self] in
-                self?.present(NavigationStack { KeptView(leave: { self?.dismiss(animated: true) }) })
-            })
+    private static func shoot(_ page: WebTab, _ work: WholePage, _ browser: Browser) async throws -> (WholeShot, Bool) {
+        guard let url = page.webView.url else { throw WholePage.Trouble.empty }
+        let shelf = browser.shots
+        var shot = WholeShot(url: url, title: page.webView.title ?? "", parts: 0)
+        do {
+            let made = try await work.photograph { part, data in try shelf.vault.write(data, as: shot.name(part)) }
+            shot.parts = made.parts
+            try shelf.add(shot)
+            return (shot, made.cut)
+        } catch {
+            for file in shelf.vault.names where file.hasPrefix(shot.id.uuidString) { shelf.vault.remove(file) }
+            throw error
         }
+    }
+
+    private static func tell(_ shot: WholeShot, cut: Bool, _ browser: Browser) {
+        browser.notices.send(.init(text: cut ? "長いページなので、途中までを撮りました" : "全体スクショを保存しました", action: "見る") {
+            FullViewer.show(.shot(shot), browser: browser)
+        })
+    }
+
+    private func offerSeen(_ text: String, _ error: Error, _ title: String, _ run: @escaping () -> Void) {
+        let why = error is Backstage.Trouble ? error.localizedDescription : text
+        browser.notices.send(.init(text: why, action: "見たままで試す", run: run))
+    }
+
+    private func keepPages(group: Bool) {
+        let browser = browser, home = browser.session.currentGroup
+        let shown = shownPage
+        var pages: [Backstage.Page] = []
+        if group {
+            pages = home.tabs.compactMap { tab in
+                guard let url = tab.url, ["http", "https"].contains(url.scheme ?? "") else { return nil }
+                return .init(url: url, title: tab.displayTitle, desktop: browser.pool.existing(tab.id)?.wantsDesktop ?? false)
+            }
+        } else if let shown, let url = shown.webView.url {
+            pages = [.init(url: url, title: shown.webView.title ?? "", desktop: shown.wantsDesktop)]
+        }
+        guard !pages.isEmpty else { return }
+        let set = group ? UUID() : nil, setName = group ? home.displayName : nil
+        var made: [KeptPage] = []
+        behind(group ? "グループを保存" : "保存", pages, each: { page, work, _ in
+            made.append(try await Self.keep(page, work, browser, set: set, setName: setName))
+        }, done: { [weak self, weak shown] failed, stopped in
+            if made.isEmpty {
+                if let first = failed.first {
+                    if group { browser.notices.send(.init(text: "保存できませんでした")) } else {
+                        self?.offerSeen("保存できませんでした", first.error, first.page.title) { if let shown { self?.keepSeen(shown) } }
+                    }
+                }
+                return
+            }
+            let missing = made.reduce(0) { $0 + ($1.missing ?? 0) }
+            let text = stopped ? "やめました（\(made.count)ページは保存済み）"
+                : made.count < pages.count ? "\(pages.count)ページのうち\(made.count)ページを保存しました"
+                : group ? "グループの\(made.count)ページを保存しました" : "ページを保存しました"
+            Self.tell(made[0], missing > 0 ? text + "。画像\(missing)枚は入りませんでした" : text, browser)
+        })
+    }
+
+    private func keepSeen(_ page: WebTab) {
+        guard work == nil, page === shownPage else { return }
+        let job = begin("保存しています", on: page), browser = browser
+        Task {
+            defer { endWork() }
+            try? await Task.sleep(nanoseconds: 350_000_000)
+            do {
+                let kept = try await Self.keep(page, job, browser, set: nil, setName: nil), missing = kept.missing ?? 0
+                Self.tell(kept, missing > 0 ? "ページを保存しました。画像\(missing)枚は入りませんでした" : "ページを保存しました", browser)
+            } catch { browser.notices.send(.init(text: error is WholePage.Trouble ? error.localizedDescription : "保存できませんでした")) }
+        }
+    }
+
+    private static func keep(_ page: WebTab, _ work: WholePage, _ browser: Browser, set: UUID?, setName: String?) async throws -> KeptPage {
+        guard let url = page.webView.url else { throw WholePage.Trouble.empty }
+        let shelf = browser.kept, made = try await work.archive()
+        let item = KeptPage(url: url, title: page.webView.title ?? "", set: set, setName: setName, missing: made.missing)
+        do {
+            try shelf.vault.write(made.data, as: item.page)
+            if let picture = await browser.look(of: page)?.jpegData(compressionQuality: 0.75) { try? shelf.vault.write(picture, as: item.picture) }
+            try shelf.add(item)
+            return item
+        } catch {
+            shelf.vault.remove(item.page)
+            shelf.vault.remove(item.picture)
+            throw error
+        }
+    }
+
+    private static func tell(_ page: KeptPage, _ text: String, _ browser: Browser) {
+        browser.notices.send(.init(text: text, action: "見る") { FullViewer.show(.page(page), browser: browser) })
     }
 }
 

@@ -46,6 +46,8 @@ final class WebTab: NSObject {
     /// Being saved or photographed: must not go to sleep.
     var isBusy = false
     var downloadFolder = Browser.openDownloads
+    /// How often iOS ended the page to free memory.
+    private(set) var deaths = 0
     /// The page shows its translation.
     var isTranslated = false
 
@@ -235,7 +237,10 @@ extension WebTab: WKNavigationDelegate {
         changed()
     }
 
-    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { webView.reload() }
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        deaths += 1
+        webView.reload()
+    }
 
     func webView(_ webView: WKWebView, didReceive challenge: URLAuthenticationChallenge,
                  completionHandler: @escaping @MainActor (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {

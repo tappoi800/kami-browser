@@ -91,6 +91,8 @@ struct KeptPage: Codable, Identifiable {
     /// Pages saved together as a group.
     var set: UUID?
     var setName: String?
+    /// Pictures that could not be kept. Nothing here: saved before 0.3.0, when nobody counted.
+    var missing: Int?
     var page: String { id.uuidString + ".webarchive" }
     var picture: String { id.uuidString + ".jpg" }
 }

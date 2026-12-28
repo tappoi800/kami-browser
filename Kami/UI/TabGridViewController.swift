@@ -29,8 +29,12 @@ final class TabGridViewController: UIViewController, UIGestureRecognizerDelegate
         var link: CADisplayLink?
     }
 
-    init(browser: Browser) {
+    private let onNew: () -> Void, onNewInGroup: () -> Void
+
+    init(browser: Browser, onNew: @escaping () -> Void, onNewInGroup: @escaping () -> Void) {
         self.browser = browser
+        self.onNew = onNew
+        self.onNewInGroup = onNewInGroup
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -62,6 +66,24 @@ final class TabGridViewController: UIViewController, UIGestureRecognizerDelegate
             scroll.topAnchor.constraint(equalTo: row.bottomAnchor, constant: 8),
             scroll.leadingAnchor.constraint(equalTo: view.leadingAnchor), scroll.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             scroll.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+        ])
+        let new = UIButton.symbol("plus", label: "新しいタブ", size: 23) { [weak self] in self?.onNew() }
+        new.menu = UIMenu(children: [
+            UIAction(title: "今のグループに追加して検索", image: UIImage(systemName: "plus.square.on.square")) { [weak self] _ in self?.onNewInGroup() },
+            UIAction(title: "新しいタブで検索", image: UIImage(systemName: "plus")) { [weak self] _ in self?.onNew() },
+        ])
+        new.backgroundColor = Style.bar
+        new.layer.cornerRadius = 28
+        new.layer.shadowColor = UIColor.black.cgColor
+        new.layer.shadowOpacity = 0.22
+        new.layer.shadowRadius = 8
+        new.layer.shadowOffset = CGSize(width: 0, height: 3)
+        new.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(new)
+        NSLayoutConstraint.activate([
+            new.widthAnchor.constraint(equalToConstant: 56), new.heightAnchor.constraint(equalToConstant: 56),
+            new.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            new.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -10),
         ])
         let hold = UILongPressGestureRecognizer(target: self, action: #selector(held))
         hold.minimumPressDuration = 0.35
@@ -137,7 +159,7 @@ final class TabGridViewController: UIViewController, UIGestureRecognizerDelegate
         places = next
         for key in cards.keys where !seenCards.contains(key) { cards.removeValue(forKey: key)?.leave(animated: animated) }
         for id in panels.keys where !seenPanels.contains(id) { panels.removeValue(forKey: id)?.removeFromSuperview() }
-        scroll.contentSize = CGSize(width: width, height: y + view.safeAreaInsets.bottom + 40)
+        scroll.contentSize = CGSize(width: width, height: y + view.safeAreaInsets.bottom + 90)
     }
 
     private func place(_ item: UIView, _ frame: CGRect, animated: Bool) {

@@ -135,6 +135,7 @@ final class BottomBar: UIView {
 
     lazy var back = UIButton.symbol("chevron.left", label: "戻る", size: 21) { [weak self] in self?.onBack() }
     private lazy var menu = UIButton.symbol("line.3.horizontal", label: "メニュー", size: 20) { [weak self] in self?.onMenu() }
+    private let progress = UIProgressView(progressViewStyle: .bar)
     private let tabs = UIButton(type: .system)
     private let number = UILabel()
     private lazy var bookmarks = UIButton.symbol("book", label: "ブックマーク一覧", size: 19) { [weak self] in self?.onBookmarks() }
@@ -179,6 +180,14 @@ final class BottomBar: UIView {
             line.leadingAnchor.constraint(equalTo: leadingAnchor), line.trailingAnchor.constraint(equalTo: trailingAnchor),
             line.heightAnchor.constraint(equalToConstant: 0.5),
         ])
+        progress.isHidden = true
+        progress.accessibilityLabel = "裏の保存"
+        progress.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(progress)
+        NSLayoutConstraint.activate([
+            progress.topAnchor.constraint(equalTo: topAnchor),
+            progress.leadingAnchor.constraint(equalTo: leadingAnchor), progress.trailingAnchor.constraint(equalTo: trailingAnchor),
+        ])
         colour()
         registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (bar: BottomBar, _) in bar.colour() }
     }
@@ -186,6 +195,12 @@ final class BottomBar: UIView {
     required init?(coder: NSCoder) { fatalError() }
 
     private func colour() { number.layer.borderColor = Style.ink.resolvedColor(with: traitCollection).cgColor }
+
+    /// A thin line along the top edge while something is saved in the background.
+    func show(work part: Double?) {
+        progress.isHidden = part == nil
+        progress.setProgress(Float(part ?? 0), animated: part != nil)
+    }
 
     func show(tabs count: Int, canGoBack: Bool) {
         number.text = count > 99 ? " 99+ " : "\(count)"

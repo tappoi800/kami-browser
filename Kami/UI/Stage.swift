@@ -48,7 +48,9 @@ final class Stage: UIView, UIGestureRecognizerDelegate {
 
     private let panes = [Pane(), Pane()]
     private let grip = UIView(), bead = UIView()
-    private var share: CGFloat = 0.5
+    /// Where the line between the pages stands on the screen. Nothing: in the middle.
+    private var line: CGFloat?
+    private var wasWide = false
     private var isSplit = false
     private var active = 0
     /// Lie over the side in use.
@@ -93,7 +95,7 @@ final class Stage: UIView, UIGestureRecognizerDelegate {
     func gestureRecognizer(_ gesture: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
 
     func show(_ pages: [WKWebView?], active: Int) {
-        if pages.count == 1, isSplit { share = 0.5 }
+        if pages.count == 1 { line = nil }
         isSplit = pages.count > 1
         self.active = active
         // A web view may change sides: take away first.
@@ -105,6 +107,8 @@ final class Stage: UIView, UIGestureRecognizerDelegate {
 
     private var isWide: Bool { bounds.width > bounds.height }
     private var length: CGFloat { isWide ? bounds.width : bounds.height }
+    /// Where this view begins on the screen, along the way it is split.
+    private var start: CGFloat { isWide ? frame.minX : frame.minY }
     private static let gripSize: CGFloat = 16
 
     override func layoutSubviews() {
@@ -112,7 +116,11 @@ final class Stage: UIView, UIGestureRecognizerDelegate {
         grip.isHidden = !isSplit
         panes[1].isHidden = !isSplit
         if isSplit {
-            let room = max(0, length - Self.gripSize), first = (room * share).rounded()
+            let room = max(0, length - Self.gripSize)
+            if wasWide != isWide { wasWide = isWide; line = nil }
+            // Measured on the screen, not in here: the line stays where it is when the bars come and go.
+            if line == nil, room > 0 { line = start + room / 2 }
+            let first = min(room, max(0, (line ?? 0) - start)).rounded()
             func part(_ at: CGFloat, _ size: CGFloat) -> CGRect {
                 isWide ? CGRect(x: at, y: 0, width: size, height: bounds.height) : CGRect(x: 0, y: at, width: bounds.width, height: size)
             }
@@ -138,14 +146,15 @@ final class Stage: UIView, UIGestureRecognizerDelegate {
 
     @objc private func moved(_ pan: UIPanGestureRecognizer) {
         let at = pan.location(in: self)
-        share = min(1, max(0, (isWide ? at.x : at.y) / max(1, length)))
+        let share = min(1, max(0, (isWide ? at.x : at.y) / max(1, length)))
+        line = start + share * max(0, length - Self.gripSize)
         setNeedsLayout()
         guard pan.state == .ended || pan.state == .cancelled else { return }
-        if share < 0.13 { onEnd(1) } else if share > 0.87 { onEnd(0) } else { share = min(0.8, max(0.2, share)); setNeedsLayout() }
+        if share < 0.13 { onEnd(1) } else if share > 0.87 { onEnd(0) } else { line = start + min(0.8, max(0.2, share)) * max(0, length - Self.gripSize) }
     }
 
     @objc private func halves() {
-        share = 0.5
+        line = nil
         setNeedsLayout()
         UIView.animate(withDuration: 0.2) { self.layoutIfNeeded() }
     }

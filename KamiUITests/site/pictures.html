@@ -1,0 +1,8 @@
+<!doctype html><html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>画像のページ</title>
+<style>body{font:18px sans-serif;margin:20px}img{display:block;margin:12px 0}.back{width:60px;height:30px;background:url(back.png)}</style>
+<h1>画像のページ</h1><img id="plain" src="plain.png" alt="plain">
+<img id="choices" src="plain.png" srcset="plain.png 1x, wide.png 2x, wide3.png 3x" alt="choices">
+<picture><source srcset="choice.png" type="image/png"><img id="picture" src="plain.png" alt="picture"></picture>
+<div class="back"></div><div style="height:2600px"></div>
+<img id="lazy" loading="lazy" src="late.png" alt="lazy"><img id="script" data-src="late.png?script" alt="script">
+<script>new IntersectionObserver((es,o)=>{for(const e of es)if(e.isIntersecting){o.disconnect();setTimeout(()=>{e.target.src=e.target.dataset.src},400)}}).observe(document.getElementById('script'))</script></html>
