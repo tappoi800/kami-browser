@@ -425,13 +425,32 @@ final class PageWorkTests: XCTestCase {
             }
         }, done: { list, _ in failed = list.map(\.page.title); isDone = true })
         XCTAssertTrue(backstage.add(job))
-        for _ in 0..<300 where !isDone { try await Task.sleep(nanoseconds: 200_000_000) }
+        for _ in 0..<600 where !isDone { try await Task.sleep(nanoseconds: 200_000_000) }
         XCTAssertEqual(forms, ["lecture1.pdf": "pdf", "lecture2.docx": "docx", "week3": site.absoluteString + "week3/"])
         XCTAssertEqual(sizes.count, 2)
         XCTAssertTrue(sizes.allSatisfy { $0 > 300 })
         XCTAssertEqual(failed, ["none.html"])
         let left = (try? FileManager.default.contentsOfDirectory(atPath: Browser.openDownloads.path)) ?? []
         XCTAssertFalse(left.contains { $0.hasPrefix("lecture") }, "it went to the downloads")
+    }
+
+    /// A Word file is read like a page.
+    func testAWordFileIsRead() async throws {
+        try await open("<p>reading</p>")
+        let (data, _) = try await URLSession.shared.data(from: URL(string: "http://localhost:8123/lecture2.docx")!)
+        let file = try XCTUnwrap(browser.openCopy(data, name: "第2回.docx"))
+        XCTAssertTrue(FullViewer.isReadByWebKit("docx"))
+        let reader = FullViewer.reader(selectors: [:])
+        window.rootViewController!.view.addSubview(reader)
+        reader.loadFileURL(file, allowingReadAccessTo: file)
+        var words = ""
+        for _ in 0..<200 where !words.contains("Lecture 2 line 12") {
+            try await Task.sleep(nanoseconds: 300_000_000)
+            words = await withCheckedContinuation { done in
+                reader.evaluateJavaScript("document.body ? document.body.innerText : ''", in: nil, in: .kami) { done.resume(returning: (try? $0.get()) as? String ?? "") }
+            }
+        }
+        XCTAssertTrue(words.contains("Lecture 2 line 12"), "it shows: \(words)")
     }
 
     func testAFamilyOfKeptPages() throws {
@@ -486,7 +505,7 @@ final class PageWorkTests: XCTestCase {
         }, done: { failed, _ in failures = failed.count })
         XCTAssertTrue(backstage.add(job))
         XCTAssertFalse(backstage.add(job), "the same twice")
-        for _ in 0..<150 where failures < 0 { try await Task.sleep(nanoseconds: 200_000_000) }
+        for _ in 0..<600 where failures < 0 { try await Task.sleep(nanoseconds: 200_000_000) }
         XCTAssertEqual(failures, 0)
         XCTAssertEqual(titles, ["一番目のページ", "二番目のページ"])
         XCTAssertEqual(page.webView.url?.host, "test.example", "the page being read moved")

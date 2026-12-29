@@ -35,10 +35,12 @@ final class FullViewer: UIViewController {
         var view = UIView()
         var web: WKWebView? { view as? WKWebView }
         var files: FileShower?
+        /// The open copy of a Word file and the like.
+        var file: URL?
         init(_ page: KeptPage) { self.page = page }
     }
 
-    /// Word files and the like, the way iOS shows them.
+    /// Files that WebKit cannot read, the way iOS shows them.
     private final class FileShower: QLPreviewController, QLPreviewControllerDataSource {
         let file: URL
         init(_ file: URL) {
@@ -329,19 +331,15 @@ extension FullViewer: WKNavigationDelegate {
         leaf.view.removeFromSuperview()
         leaf.files?.removeFromParent()
         leaf.files = nil
+        leaf.file = nil
         let data = browser.kept.vault.read(page.page), type = page.form.flatMap { UTType(filenameExtension: $0) }
         if data == nil { browser.notices.send(.init(text: "このページのファイルが見つかりません")) }
-        if let form = page.form, type?.conforms(to: .pdf) != true, type?.conforms(to: .image) != true {
+        let isOpenedAsData = page.form == nil || type?.conforms(to: .pdf) == true || type?.conforms(to: .image) == true
+        if !isOpenedAsData, let form = page.form {
             let name = page.title.replacingOccurrences(of: "/", with: " ").prefix(60)
-            if let file = browser.openCopy(data, name: name.hasSuffix("." + form) ? String(name) : "\(name).\(form)") {
-                let shower = FileShower(file)
-                addChild(shower)
-                leaf.files = shower
-                leaf.view = shower.view
-            } else { leaf.view = UIView() }
-            stage.pin(leaf.view)
-            leaf.files?.didMove(toParent: self)
-            return
+            guard let file = browser.openCopy(data, name: name.lowercased().hasSuffix("." + form) ? String(name) : "\(name).\(form)") else { return }
+            leaf.file = file
+            guard Self.isReadByWebKit(form) else { return showByItself(leaf) }
         }
         let view = Self.reader(selectors: browser.rules.selectors)
         view.navigationDelegate = self
@@ -349,6 +347,11 @@ extension FullViewer: WKNavigationDelegate {
         view.pageZoom = CGFloat(browser.settings.zoom) / 100
         leaf.view = view
         stage.pin(view)
+        if let file = leaf.file {
+            view.pageZoom = 1
+            view.loadFileURL(file, allowingReadAccessTo: file)
+            return
+        }
         guard let data else { return }
         if page.form != nil {
             view.pageZoom = 1
@@ -360,6 +363,23 @@ extension FullViewer: WKNavigationDelegate {
             if page.missing != nil { await KeptSeal.close(view, archive: data, page: page.url) }
             view.load(data, mimeType: "application/x-webarchive", characterEncodingName: "utf-8", baseURL: page.url)
         }
+    }
+
+    /// WebKit turns these into pages: they are read, searched and zoomed like any other.
+    /// Plain text is not among them: it guesses the letters wrongly.
+    static func isReadByWebKit(_ form: String) -> Bool {
+        ["doc", "docx", "xls", "xlsx", "ppt", "pptx", "rtf"].contains(form.lowercased())
+    }
+
+    private func showByItself(_ leaf: Leaf) {
+        guard let file = leaf.file else { return }
+        leaf.view.removeFromSuperview()
+        let shower = FileShower(file)
+        addChild(shower)
+        leaf.files = shower
+        leaf.view = shower.view
+        stage.pin(shower.view)
+        shower.didMove(toParent: self)
     }
 
     /// Something was kept, replaced or deleted.
@@ -529,9 +549,20 @@ extension FullViewer: WKNavigationDelegate {
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { markLinks() }
 
+    func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse,
+                 decisionHandler: @escaping @MainActor (WKNavigationResponsePolicy) -> Void) {
+        guard response.isForMainFrame, !response.canShowMIMEType, let leaf = trail.first(where: { $0.view === webView }), leaf.file != nil else {
+            return decisionHandler(.allow)
+        }
+        decisionHandler(.cancel)
+        showByItself(leaf)
+        showLast()
+    }
+
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, preferences: WKWebpagePreferences,
                  decisionHandler: @escaping @MainActor (WKNavigationActionPolicy, WKWebpagePreferences) -> Void) {
-        preferences.allowsContentJavaScript = false
+        // What WebKit makes of a spreadsheet has scripts of its own, for its sheets.
+        preferences.allowsContentJavaScript = trail.contains { $0.view === webView && $0.file != nil }
         guard action.navigationType == .linkActivated, let url = action.request.url else { return decisionHandler(.allow, preferences) }
         // A place on the same page.
         if url.fragment != nil, KeptPage.plain(url) == webView.url.map(KeptPage.plain) { return decisionHandler(.allow, preferences) }

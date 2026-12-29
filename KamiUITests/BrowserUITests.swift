@@ -387,8 +387,10 @@ final class BrowserUITests: XCTestCase {
         shot("43-pdf")
         app.buttons["viewer-back"].tap()
         begins("第2回").tap()
-        Thread.sleep(forTimeInterval: 8)
+        let words = app.webViews.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Lecture 2 line 3'")).firstMatch
+        let isRead = words.waitForExistence(timeout: 30)
         shot("44-word")
+        XCTAssertTrue(isRead, "the Word file does not show")
         app.buttons["viewer-back"].tap()
         begins("第3回").tap()
         XCTAssertTrue(see("第3回の資料"))
@@ -405,6 +407,9 @@ final class BrowserUITests: XCTestCase {
         app.buttons["リンク先を保存"].tap()
         let one = app.staticTexts.matching(NSPredicate(format: "identifier == 'notice' AND label CONTAINS '1件を保存しました'")).firstMatch
         XCTAssertTrue(one.waitForExistence(timeout: 60))
+        // The bars left while reading on.
+        app.webViews.firstMatch.swipeDown()
+        XCTAssertTrue(app.buttons["viewer-close"].waitForExistence(timeout: 5))
         app.buttons["viewer-close"].tap()
         XCTAssertTrue(app.buttons["viewer-close"].waitForNonExistence(timeout: 5))
 
