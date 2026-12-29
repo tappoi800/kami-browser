@@ -43,6 +43,12 @@ final class Browser: ObservableObject {
     let shown = PassthroughSubject<Void, Never>()
     let notices = PassthroughSubject<Notice, Never>()
 
+    /// Work behind the page, set by the screen that has the place for it.
+    var keepLinks: ([KeptLink], UUID) -> Void = { _, _ in }
+    var keepAgain: (KeptPage) -> Void = { _ in }
+    /// How far that work is, from 0 to 1, or nothing.
+    let working = CurrentValueSubject<Double?, Never>(nil)
+
     struct Notice {
         var text: String
         var action: String?

@@ -87,6 +87,46 @@ enum PageScript {
         """
     }
 
+    /// The links of a kept page. Works without the page's own scripts; taps are not listened to here.
+    /// `show` marks those that are kept, and, while choosing, those that can be and those that are chosen.
+    static let links = """
+    globalThis.__kamiLinks = globalThis.__kamiLinks || (() => {
+      const plain = u => u.split('#')[0], sheet = new CSSStyleSheet();
+      const all = () => [...document.querySelectorAll('a[href]')].filter(a => typeof a.href === 'string' && /^https?:/.test(a.href) && plain(a.href) !== plain(document.URL));
+      const words = a => (a.innerText || (a.querySelector('img[alt]') || {}).alt || a.title || '').trim().replace(/\\s+/g, ' ').slice(0, 80);
+      const name = 'data-kami-link';
+      for (const rule of [
+        `a[${name}=kept]::after{content:"✓";content:"✓" / "";display:inline-block;width:16px;height:16px;margin-left:4px;border-radius:8px;background:#2e7d4f;color:#fff;font:700 11px/16px -apple-system,sans-serif;text-align:center;text-indent:0;letter-spacing:0;vertical-align:middle}`,
+        `a[${name}=open]{outline:2px dashed rgba(207,61,34,.55)!important;outline-offset:2px!important}`,
+        `a[${name}=chosen]{outline:3px solid rgb(207,61,34)!important;outline-offset:2px!important;background-color:rgba(207,61,34,.18)!important}`,
+      ]) sheet.insertRule(rule);
+      return {
+        show(kept, chosen, choosing) {
+          if (!document.adoptedStyleSheets.includes(sheet)) document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+          const have = new Set(kept), want = new Set(chosen);
+          for (const a of all()) {
+            const u = plain(a.href), is = have.has(u) ? 'kept' : !choosing ? null : want.has(u) ? 'chosen' : 'open';
+            if (is) a.setAttribute(name, is); else a.removeAttribute(name);
+          }
+        },
+        /// Each address once, with its words. `seen`: only those on the screen.
+        list(seen) {
+          const found = new Map();
+          for (const a of all()) {
+            const r = [...a.getClientRects()].filter(r => r.width > 1 && r.height > 1);
+            if (!r.length || (seen && !r.some(r => r.bottom > 0 && r.top < innerHeight))) continue;
+            const u = plain(a.href), t = words(a);
+            if (!found.get(u)) found.set(u, t);
+          }
+          return [...found].map(([url, title]) => ({ url, title }));
+        },
+      };
+    })(); 0
+    """
+    static func showLinks(kept: [String], chosen: [String], choosing: Bool) -> String {
+        "__kamiLinks.show(\(json(kept)), \(json(chosen)), \(choosing))"
+    }
+
     /// Each script stands alone: a mistake in one leaves the others working.
     static func own(_ script: OwnScript) -> String {
         """

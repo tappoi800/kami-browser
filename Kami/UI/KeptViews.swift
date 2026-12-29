@@ -1,16 +1,22 @@
 import QuickLook
 import SwiftUI
 
-private extension Browser {
+extension Browser {
     /// Out of the list at once, with a way back for a while.
-    func discard<Item>(_ gone: [Item], from shelf: Shelf<Item>) {
+    func discard<Item>(_ gone: [Item], from shelf: Shelf<Item>, text: String = "削除しました") {
         guard !gone.isEmpty else { return }
         let back = shelf.remove(gone)
-        notices.send(.init(text: "削除しました", action: "元に戻す", run: back))
+        notices.send(.init(text: text, action: "元に戻す", run: back))
         Task {
             try? await Task.sleep(nanoseconds: UInt64((Toast.actionStays + 5) * 1_000_000_000))
             shelf.forget(gone)
         }
+    }
+
+    /// With everything that was kept from its links.
+    func discard(kept pages: [KeptPage]) {
+        let inside = pages.flatMap { kept.items.inside($0.id) }
+        discard(pages + inside, from: kept, text: inside.isEmpty ? "削除しました" : "中の\(inside.count)件も一緒に削除しました")
     }
 }
 
@@ -71,10 +77,12 @@ private struct KeptRow: View {
     var title: String
     var url: URL
     var at: Date
+    var inside = 0
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(title.isEmpty ? Address.shown(url) : title).lineLimit(2)
             Text("\(Address.shown(url))、\(at.formatted(date: .abbreviated, time: .shortened))").font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            if inside > 0 { Label("中に\(inside)件", systemImage: "link").font(.caption).foregroundStyle(.secondary) }
         }
     }
 }
@@ -97,7 +105,7 @@ private struct KeptList: View {
 
     private var piles: [Pile] {
         var result: [Pile] = []
-        for page in shelf.items {
+        for page in shelf.items.roots {
             let id = page.set ?? page.id
             // The newest stands first in the list, so a group is turned round to its own order.
             if let i = result.firstIndex(where: { $0.id == id }) { result[i].pages.insert(page, at: 0) } else { result.append(Pile(id: id, name: page.setName, pages: [page])) }
@@ -114,16 +122,16 @@ private struct KeptList: View {
                             HStack(spacing: 12) {
                                 Thumbnail(image: shelf.vault.read(page.picture).flatMap(UIImage.init(data:)), title: page.title)
                                     .frame(width: 62, height: 48).clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
-                                KeptRow(title: page.title, url: page.url, at: page.at)
+                                KeptRow(title: page.title, url: page.url, at: page.at, inside: shelf.items.inside(page.id).count)
                             }
                         }
                         .foregroundStyle(.primary)
                         .contextMenu {
                             RowMenu(browser: browser, url: page.url, open: { FullViewer.show(.page(page), browser: browser) },
-                                    delete: { browser.discard([page], from: shelf) })
+                                    delete: { browser.discard(kept: [page]) })
                         }
                     }
-                    .onDelete { browser.discard($0.compactMap { pile.pages[safe: $0] }, from: shelf) }
+                    .onDelete { browser.discard(kept: $0.compactMap { pile.pages[safe: $0] }) }
                 }
                 .listRowBackground(Color.card)
             }

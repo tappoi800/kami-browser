@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import UniformTypeIdentifiers
 
 /// The files of one profile. With a key everything is sealed before it is written, so that a copy of
 /// the files (in iCloud, in a backup) says nothing to anybody else.
@@ -99,6 +100,14 @@ final class Shelf<Item: Codable & Identifiable>: ObservableObject where Item.ID 
         try? save()
     }
 
+    /// Puts a newer one in the same place. Its files must be written before.
+    func replace(_ item: Item) throws {
+        guard let i = items.firstIndex(where: { $0.id == item.id }) else { return try add(item) }
+        let old = items[i]
+        items[i] = item
+        do { try save() } catch { items[i] = old; throw error }
+    }
+
     private func erase(_ item: Item) {
         for name in vault.names where name.hasPrefix(item.id.uuidString) { vault.remove(name) }
     }
@@ -129,8 +138,49 @@ struct KeptPage: Codable, Identifiable {
     var setName: String?
     /// Pictures that could not be kept. Nothing here: saved before 0.3.0, when nobody counted.
     var missing: Int?
-    var page: String { id.uuidString + ".webarchive" }
+    /// The page whose links lead here. Only that one stands in the list.
+    var parent: UUID?
+    /// The addresses of the links that lead here, where the site passed them on to another one.
+    var links: [String]?
+    /// A file such as a PDF, kept as it came: its ending.
+    var form: String?
+    var page: String { id.uuidString + (form.map { "-file." + $0 } ?? ".webarchive") }
     var picture: String { id.uuidString + ".jpg" }
+
+    static func plain(_ url: URL) -> String { url.absoluteString.components(separatedBy: "#")[0] }
+    func leads(to address: String) -> Bool { Self.plain(url) == address || links?.contains(address) == true }
+
+    /// The ending a file is kept with, from its name or else from what the site said about it.
+    static func form(name: String, type: String) -> String {
+        let ending = (name as NSString).pathExtension.lowercased()
+        if (1...8).contains(ending.count), ending.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber) }) { return ending }
+        return UTType(mimeType: type)?.preferredFilenameExtension ?? "dat"
+    }
+}
+
+/// A link on a page.
+struct KeptLink: Equatable {
+    var url: URL
+    var title: String
+}
+
+extension Array where Element == KeptPage {
+    /// Those that stand in the list by themselves.
+    var roots: [KeptPage] {
+        let ids = Set(map(\.id))
+        return filter { page in page.parent.map { !ids.contains($0) } ?? true }
+    }
+    func root(of page: KeptPage) -> UUID { page.parent.flatMap { id in contains { $0.id == id } ? id : nil } ?? page.id }
+    /// Those kept from the links of a page, in the order they came in.
+    func inside(_ id: UUID) -> [KeptPage] { filter { $0.parent == id }.reversed() }
+
+    /// What a link leads to: something of the same family first, then of the same group.
+    func leading(to url: URL, from page: KeptPage?) -> KeptPage? {
+        let address = KeptPage.plain(url), all = filter { $0.leads(to: address) }
+        guard let page else { return all.first }
+        let home = root(of: page)
+        return all.first { root(of: $0) == home } ?? all.first { $0.set != nil && $0.set == page.set } ?? all.first
+    }
 }
 
 struct KeptFile: Codable, Identifiable {

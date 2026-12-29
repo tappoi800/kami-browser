@@ -51,6 +51,20 @@ final class WebTab: NSObject {
     /// The page shows its translation.
     var isTranslated = false
 
+    /// A file in the place of a page (a PDF, for one) is taken in to be kept, not shown and not put with the downloads.
+    var catchesFiles = false
+    struct Caught {
+        var file: URL
+        var type: String
+        var name: String
+        var url: URL?
+    }
+    private(set) var caught: Caught?
+    private(set) var isCatching = false
+    private var coming: (download: WKDownload, type: String, url: URL?)?
+    /// What the site answered for the page, such as 404.
+    private(set) var status = 0
+
     fileprivate var tap: Tap?
     private var watching: [NSKeyValueObservation] = []
     /// The person's own navigation is on its way: what follows until the page shows is its redirects.
@@ -101,6 +115,15 @@ final class WebTab: NSObject {
         allowedOnce = url
         failure = nil
         webView.load(URLRequest(url: url))
+    }
+
+    /// Lets go of what was caught.
+    func endCatching() {
+        coming?.download.cancel { _ in }
+        coming = nil
+        isCatching = false
+        if let caught { try? FileManager.default.removeItem(at: caught.file) }
+        caught = nil
     }
 
     func retry() {
@@ -201,6 +224,14 @@ extension WebTab: WKNavigationDelegate {
                  decisionHandler: @escaping @MainActor (WKNavigationResponsePolicy) -> Void) {
         let attached = (response.response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Disposition")?
             .lowercased().hasPrefix("attachment") ?? false
+        if response.isForMainFrame {
+            status = (response.response as? HTTPURLResponse)?.statusCode ?? 0
+            let type = response.response.mimeType?.lowercased() ?? ""
+            if catchesFiles, status < 400, attached || !(type.contains("html") || type.contains("xml")) || type.contains("openxml") {
+                isCatching = true
+                return decisionHandler(.download)
+            }
+        }
         decisionHandler(response.isForMainFrame && (attached || !response.canShowMIMEType) ? .download : .allow)
     }
 
@@ -350,14 +381,30 @@ extension WebTab: WKDownloadDelegate {
                   completionHandler: @escaping @MainActor (URL?) -> Void) {
         let file = Browser.freeFile(suggestedFilename, in: downloadFolder)
         downloads[ObjectIdentifier(download)] = file
+        if catchesFiles { coming = (download, response.mimeType?.lowercased() ?? "", response.url) }
         completionHandler(file)
     }
 
     func downloadDidFinish(_ download: WKDownload) {
-        if let file = downloads.removeValue(forKey: ObjectIdentifier(download)) { delegate?.webTab(self, saved: file) }
+        guard let file = downloads.removeValue(forKey: ObjectIdentifier(download)) else { return }
+        if catchesFiles {
+            // Let go of in the meantime: the file has nobody.
+            guard let coming else {
+                try? FileManager.default.removeItem(at: file)
+                return
+            }
+            caught = Caught(file: file, type: coming.type, name: file.lastPathComponent, url: coming.url)
+            self.coming = nil
+            isCatching = false
+        } else { delegate?.webTab(self, saved: file) }
     }
 
     func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) {
+        if catchesFiles, isCatching {
+            isCatching = false
+            coming = nil
+            failure = error.localizedDescription
+        }
         downloads.removeValue(forKey: ObjectIdentifier(download))
     }
 }

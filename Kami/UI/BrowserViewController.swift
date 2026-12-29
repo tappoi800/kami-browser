@@ -1,3 +1,4 @@
+import PDFKit
 import Combine
 import SwiftUI
 import UIKit
@@ -37,7 +38,10 @@ final class BrowserViewController: UIViewController {
             let safe = view.safeAreaInsets
             return CGSize(width: view.bounds.width, height: max(300, view.bounds.height - safe.top - TopBar.height - BottomBar.height(over: safe.bottom)))
         })
-        backstage.progress = { [weak self] in self?.bottom.show(work: $0) }
+        backstage.progress = { [weak self] in
+            self?.bottom.show(work: $0)
+            self?.browser.working.send($0)
+        }
         return backstage
     }()
     /// UIKit does not hold on to it.
@@ -55,6 +59,8 @@ final class BrowserViewController: UIViewController {
         super.viewDidLoad()
         view.backgroundColor = Style.page
         browser.pool.delegate = self
+        browser.keepLinks = { [weak self] in self?.keepLinks($0, under: $1) }
+        browser.keepAgain = { [weak self] in self?.keepAgain($0) }
 
         stage.backgroundColor = Style.page
         stage.translatesAutoresizingMaskIntoConstraints = false
@@ -103,6 +109,7 @@ final class BrowserViewController: UIViewController {
 
         toast.bottomInset = { [weak self] in
             guard let self else { return 0 }
+            if let room = FullViewer.roomBelow { return room }
             let safe = view.safeAreaInsets.bottom
             // A menu on its way out still counts as presented, but the bar is about to show.
             let covered = presentedViewController.map { !$0.isBeingDismissed } ?? false
@@ -543,9 +550,9 @@ extension BrowserViewController {
 
     // MARK: Saving, in the background or as seen
 
-    private func behind(_ name: String, _ pages: [Backstage.Page], each: @escaping (WebTab, WholePage, Backstage.Page) async throws -> Void,
+    private func behind(_ name: String, _ pages: [Backstage.Page], files: Bool = false, each: @escaping (WebTab, WholePage, Backstage.Page) async throws -> Void,
                         done: @escaping ([(page: Backstage.Page, error: Error)], Bool) -> Void) {
-        let new = backstage.add(.init(name: name, pages: pages, each: each, done: done))
+        let new = backstage.add(.init(name: name, pages: pages, takesFiles: files, each: each, done: done))
         guard new else { return browser.notices.send(.init(text: "今やっているところです")) }
         browser.notices.send(.init(text: "裏で\(name)しています", action: "やめる") { [weak self] in self?.backstage.stop() })
     }
@@ -617,8 +624,8 @@ extension BrowserViewController {
         guard !pages.isEmpty else { return }
         let set = group ? UUID() : nil, setName = group ? home.displayName : nil
         var made: [KeptPage] = []
-        behind(group ? "グループを保存" : "保存", pages, each: { page, work, _ in
-            made.append(try await Self.keep(page, work, browser, set: set, setName: setName))
+        behind(group ? "グループを保存" : "保存", pages, files: true, each: { page, work, from in
+            made.append(try await Self.keep(page, work, browser, set: set, setName: setName, from: from))
         }, done: { [weak self, weak shown] failed, stopped in
             if made.isEmpty {
                 if let first = failed.first {
@@ -649,16 +656,87 @@ extension BrowserViewController {
         }
     }
 
-    private static func keep(_ page: WebTab, _ work: WholePage, _ browser: Browser, set: UUID?, setName: String?) async throws -> KeptPage {
-        guard let url = page.webView.url else { throw WholePage.Trouble.empty }
-        let shelf = browser.kept, made = try await work.archive()
-        let item = KeptPage(url: url, title: page.webView.title ?? "", set: set, setName: setName, missing: made.missing)
+    /// Keeps what links of a kept page lead to. It opens from there and does not stand in the list.
+    private func keepLinks(_ links: [KeptLink], under root: UUID) {
+        guard !links.isEmpty else { return }
+        let browser = browser, shelf = browser.kept
+        var made: [KeptPage] = []
+        behind(links.count > 1 ? "\(links.count)件を保存" : "リンク先を保存", links.map { .init(url: $0.url, title: $0.title, mayMove: true) }, files: true, each: { page, work, from in
+            let old = shelf.items.first { $0.parent == root && $0.leads(to: KeptPage.plain(from.url)) }
+            made.append(try await Self.keep(page, work, browser, set: nil, setName: nil, from: from, parent: root, again: old))
+        }, done: { [weak self] failed, stopped in
+            // The page they belong to was deleted meanwhile.
+            guard shelf.items.contains(where: { $0.id == root }) else { return }
+            let missing = made.reduce(0) { $0 + ($1.missing ?? 0) }, lack = missing > 0 ? "。画像\(missing)枚は入りませんでした" : ""
+            if stopped { return browser.notices.send(.init(text: "やめました（\(made.count)件は保存済み）")) }
+            guard let first = failed.first else { return browser.notices.send(.init(text: "\(made.count)件を保存しました" + lack)) }
+            let name = first.page.title.isEmpty ? Address.shown(first.page.url) : first.page.title
+            let what = failed.count == 1 ? "「\(name.prefix(20))」" : "「\(name.prefix(14))」など\(failed.count)件"
+            let login = failed.contains { ($0.error as? Backstage.Trouble) == .login } ? "（ログインが必要です）" : ""
+            browser.notices.send(.init(text: (made.isEmpty ? "" : "\(made.count)件を保存。") + what + "は保存できませんでした" + login, action: "もう一度") {
+                self?.keepLinks(failed.map { KeptLink(url: $0.page.url, title: $0.page.title) }, under: root)
+            })
+        })
+    }
+
+    /// The page as it is today in the place of the one kept before. What was kept from its links stays.
+    private func keepAgain(_ old: KeptPage) {
+        let browser = browser, url = old.links?.first.flatMap(URL.init(string:)) ?? old.url
+        var made: KeptPage?
+        behind("保存し直", [.init(url: url, title: old.title, mayMove: old.parent != nil)], files: true, each: { page, work, from in
+            made = try await Self.keep(page, work, browser, set: nil, setName: nil, from: from, again: old)
+        }, done: { failed, stopped in
+            if let made {
+                let missing = made.missing ?? 0
+                browser.notices.send(.init(text: "保存し直しました" + (missing > 0 ? "。画像\(missing)枚は入りませんでした" : "")))
+            } else if !stopped {
+                let why = (failed.first?.error as? Backstage.Trouble)?.localizedDescription
+                browser.notices.send(.init(text: "保存し直せませんでした。前のものは残っています" + (why.map { "（\($0)）" } ?? "")))
+            }
+        })
+    }
+
+    /// `from`: where the work behind the page was sent to. `again`: takes the place of that one.
+    private static func keep(_ page: WebTab, _ work: WholePage, _ browser: Browser, set: UUID?, setName: String?, from: Backstage.Page? = nil,
+                             parent: UUID? = nil, again old: KeptPage? = nil) async throws -> KeptPage {
+        let shelf = browser.kept, link = from?.url
+        var item: KeptPage
+        let data: Data
+        if let caught = page.caught {
+            data = try Data(contentsOf: caught.file, options: .mappedIfSafe)
+            guard !data.isEmpty, let url = link ?? caught.url else { throw WholePage.Trouble.empty }
+            let words = from?.title ?? ""
+            item = KeptPage(url: url, title: words.isEmpty ? caught.name : words, set: set, setName: setName, missing: 0, form: KeptPage.form(name: caught.name, type: caught.type))
+        } else {
+            guard let url = page.webView.url else { throw WholePage.Trouble.empty }
+            let made = try await work.archive(), title = page.webView.title ?? ""
+            data = made.data
+            item = KeptPage(url: url, title: title.isEmpty ? from?.title ?? "" : title, set: set, setName: setName, missing: made.missing)
+        }
+        item.parent = parent
+        if let link, KeptPage.plain(link) != KeptPage.plain(item.url) { item.links = [KeptPage.plain(link)] }
+        if let old {
+            guard let now = shelf.items.first(where: { $0.id == old.id }) else { throw WholePage.Trouble.stopped }
+            item.id = now.id
+            item.parent = now.parent
+            item.set = now.set
+            item.setName = now.setName
+            item.links = Array(Set((now.links ?? []) + (item.links ?? []) + [KeptPage.plain(now.url)])).sorted().filter { $0 != KeptPage.plain(item.url) }
+        } else if let parent, !shelf.items.contains(where: { $0.id == parent }) { throw WholePage.Trouble.stopped }
+        var picture: UIImage?
+        if item.form == nil { picture = await browser.look(of: page) }
+        if item.form == "pdf" { picture = PDFDocument(data: data)?.page(at: 0)?.thumbnail(of: CGSize(width: 400, height: 560), for: .cropBox) }
         do {
-            try shelf.vault.write(made.data, as: item.page)
-            if let picture = await browser.look(of: page)?.jpegData(compressionQuality: 0.75) { try? shelf.vault.write(picture, as: item.picture) }
-            try shelf.add(item)
+            try shelf.vault.write(data, as: item.page)
+            if let picture = picture?.jpegData(compressionQuality: 0.75) { try? shelf.vault.write(picture, as: item.picture) }
+            if let old {
+                try shelf.replace(item)
+                if old.page != item.page { shelf.vault.remove(old.page) }
+            } else { try shelf.add(item) }
             return item
         } catch {
+            // The old one keeps its files.
+            guard old?.page != item.page else { throw error }
             shelf.vault.remove(item.page)
             shelf.vault.remove(item.picture)
             throw error
