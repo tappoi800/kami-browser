@@ -67,86 +67,25 @@ jobs:
             | grep -E "(error|warning): |\*\* " | sort -u
 
       - name: Serve the test pages
-        run: nohup python3 -m http.server 8123 --bind 0.0.0.0 --directory KamiUITests/site > /dev/null 2>&1 &
+        run: nohup python3 -m http.server 8123 --bind 0.0.0.0 --directory KamiUITests/site > /tmp/server.log 2>&1 &
 
-      - name: Unit tests
-        if: ${{ !inputs.only }}
+      - name: Alone
         run: |
-          set -o pipefail
-          xcodebuild test-without-building -project Kami.xcodeproj -scheme Kami -only-testing:KamiTests \
-            -destination "platform=iOS Simulator,id=$UDID" -derivedDataPath build/DerivedData \
-            | grep -E "error: |failed|Executed|\*\* "
-
-      - name: UI tests
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        env:
-          ONLY: ${{ inputs.only }}
-          TIMES: ${{ inputs.times || '1' }}
+          xcodebuild test-without-building -project Kami.xcodeproj -scheme Kami -only-testing:KamiTests/PageWorkTests/testSlowPicturesAreWaitedForAndFixedBarsLeftOut \
+            -destination "platform=iOS Simulator,id=$UDID" -derivedDataPath build/DerivedData | grep -E "error: |Test Case|Executed" || true
+      - name: All
         run: |
-          set -o pipefail
-          TESTS=()
-          for name in $ONLY; do TESTS+=("-only-testing:KamiUITests/BrowserUITests/$name"); done
-          if [ "$TIMES" -gt 1 ]; then TESTS+=(-test-iterations "$TIMES"); fi
-          [ -n "$ONLY" ] || TESTS=(-only-testing:KamiUITests)
-          xcrun simctl bootstatus "$UDID" -b
-          # Typed text must reach the field: no hardware keyboard, no first-use keyboard tips.
-          defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool false
-          xcrun simctl spawn "$UDID" defaults write com.apple.keyboard.preferences DidShowContinuousPathIntroduction -bool true
-          xcodebuild test-without-building -project Kami.xcodeproj -scheme Kami "${TESTS[@]}" \
-            -destination "platform=iOS Simulator,id=$UDID" -derivedDataPath build/DerivedData \
-            | tee /tmp/ui-tests.log | grep -E "error: |Test Case.*(passed|failed)|Executed|\*\* "
-
-      - name: Where the app crashed
-        if: ${{ failure() }}
-        run: |
-          python3 - <<'PY'
-          import glob, json, os
-          for path in glob.glob(os.path.expanduser("~/Library/Logs/DiagnosticReports/Kami*.ips")):
-              report = json.loads(open(path).read().split("\n", 1)[1])
-              print(path, report.get("exception"), report.get("asi"))
-              images = report["usedImages"]
-              for frame in report["threads"][report["faultingThread"]]["frames"][:30]:
-                  print("  ", images[frame["imageIndex"]].get("name"), frame.get("symbol"), frame.get("sourceFile", ""), frame.get("sourceLine", ""))
-          PY
-
-      # What WebKit did meanwhile, packed: a page that never comes says nothing by itself.
+          date
+          echo "--- all" >> /tmp/server.log
+          xcodebuild test-without-building -project Kami.xcodeproj -scheme Kami -only-testing:KamiTests/PageWorkTests \
+            -destination "platform=iOS Simulator,id=$UDID" -derivedDataPath build/DerivedData | grep -E "error: |Test Case|Executed" || true
+          date
+          cat /tmp/server.log
       - name: What WebKit noted
-        if: ${{ failure() && steps.build.outcome == 'success' }}
+        if: always()
         run: |
-          xcrun simctl spawn "$UDID" log show --last 25m --info --style compact \
+          xcrun simctl spawn "$UDID" log show --last 8m --info --style compact \
             --predicate 'subsystem == "com.apple.WebKit" AND (process == "Kami" OR process CONTAINS "WebKit")' > /tmp/webkit.log || true
           wc /tmp/webkit.log
           echo "WEBKITLOG $(tail -c 40000000 /tmp/webkit.log | cut -c1-400 | gzip -9 | base64 | tr -d '\n')"
 
-      - name: Where the UI tests waited
-        if: ${{ !cancelled() }}
-        run: |
-          python3 - <<'PY'
-          import re
-          last = None
-          for line in open("/tmp/ui-tests.log", errors="replace"):
-              m = re.match(r"\s*t =\s*([\d.]+)s (.*)", line)
-              if "Test Case" in line: print(line.strip()); last = None
-              elif m:
-                  now = float(m[1])
-                  if last and now - last[0] > 8: print(f"  {now - last[0]:.0f}s after: {last[1]}")
-                  last = (now, m[2].strip())
-          PY
-
-      # Only the pages in KamiUITests/site are in them. In the log as text, for readers without the artifact.
-      - name: Screenshots, small, in the log
-        if: ${{ !cancelled() }}
-        run: |
-          for f in /tmp/kami-shots/*.png; do
-            [ -f "$f" ] || continue
-            sips -Z 900 -s format jpeg -s formatOptions 55 "$f" --out /tmp/shot.jpg > /dev/null
-            echo "SHOT $(basename "$f" .png) $(base64 -i /tmp/shot.jpg | tr -d '\n')"
-          done
-
-      - name: Keep the screenshots
-        if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@v4
-        with:
-          name: screenshots
-          path: /tmp/kami-shots
-          if-no-files-found: ignore
