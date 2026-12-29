@@ -413,12 +413,13 @@ final class PageWorkTests: XCTestCase {
                 sizes.append(try Data(contentsOf: caught.file).count)
             } else {
                 _ = try await work.archive()
-                forms[from.title] = tab.webView.url?.path
+                // `path` leaves the last slash out.
+                forms[from.title] = tab.webView.url?.absoluteString
             }
         }, done: { list, _ in failed = list.map(\.page.title); isDone = true })
         XCTAssertTrue(backstage.add(job))
         for _ in 0..<300 where !isDone { try await Task.sleep(nanoseconds: 200_000_000) }
-        XCTAssertEqual(forms, ["lecture1.pdf": "pdf", "lecture2.docx": "docx", "week3": "/week3/"])
+        XCTAssertEqual(forms, ["lecture1.pdf": "pdf", "lecture2.docx": "docx", "week3": site.absoluteString + "week3/"])
         XCTAssertEqual(sizes.count, 2)
         XCTAssertTrue(sizes.allSatisfy { $0 > 300 })
         XCTAssertEqual(failed, ["none.html"])

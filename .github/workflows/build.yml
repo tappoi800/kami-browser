@@ -109,6 +109,15 @@ jobs:
                   print("  ", images[frame["imageIndex"]].get("name"), frame.get("symbol"), frame.get("sourceFile", ""), frame.get("sourceLine", ""))
           PY
 
+      # What WebKit did meanwhile, packed: a page that never comes says nothing by itself.
+      - name: What WebKit noted
+        if: ${{ failure() && steps.build.outcome == 'success' }}
+        run: |
+          xcrun simctl spawn "$UDID" log show --last 25m --info --style compact \
+            --predicate 'subsystem == "com.apple.WebKit" AND (process == "Kami" OR process CONTAINS "WebKit")' > /tmp/webkit.log || true
+          wc /tmp/webkit.log
+          echo "WEBKITLOG $(tail -c 40000000 /tmp/webkit.log | cut -c1-400 | gzip -9 | base64 | tr -d '\n')"
+
       - name: Where the UI tests waited
         if: ${{ !cancelled() }}
         run: |
