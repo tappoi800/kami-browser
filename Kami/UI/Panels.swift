@@ -1,16 +1,23 @@
 import UIKit
 
-/// At the bottom while a part of a page is chosen, where the thumb is.
-final class PickPanel: UIView {
-    var onWider = {}, onNarrower = {}, onRemove = {}, onCancel = {}
+/// At the bottom while something on a page is chosen, where the thumb is.
+class ChoicePanel: UIView {
+    let words = UILabel()
+    private(set) var buttons: [UIButton] = []
 
-    override init(frame: CGRect) {
-        super.init(frame: frame)
+    init(_ text: String) {
+        super.init(frame: .zero)
         backgroundColor = Style.bar
-        let words = UILabel()
-        words.text = "消したいところを押してください"
+        words.text = text
         words.font = .systemFont(ofSize: 14, weight: .semibold)
         words.textAlignment = .center
+        words.accessibilityIdentifier = "choice-words"
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    /// The last one is what it is all about.
+    func fill(_ entries: [(title: String, run: () -> Void)]) {
         func button(_ title: String, _ main: Bool = false, _ run: @escaping () -> Void) -> UIButton {
             var look = main ? UIButton.Configuration.filled() : .gray()
             look.title = title
@@ -19,10 +26,8 @@ final class PickPanel: UIView {
             look.titleLineBreakMode = .byTruncatingTail
             return UIButton(configuration: look, primaryAction: UIAction { _ in run() })
         }
-        let row = UIStackView(arrangedSubviews: [
-            button("やめる") { [weak self] in self?.onCancel() }, button("狭く") { [weak self] in self?.onNarrower() },
-            button("広く") { [weak self] in self?.onWider() }, button("消す", true) { [weak self] in self?.onRemove() },
-        ])
+        buttons = entries.enumerated().map { i, entry in button(entry.title, i == entries.count - 1, entry.run) }
+        let row = UIStackView(arrangedSubviews: buttons)
         row.distribution = .fillEqually
         row.spacing = 8
         for part in [words, row] as [UIView] {
@@ -37,6 +42,17 @@ final class PickPanel: UIView {
             row.leadingAnchor.constraint(equalTo: safeAreaLayoutGuide.leadingAnchor, constant: 14),
             row.trailingAnchor.constraint(equalTo: safeAreaLayoutGuide.trailingAnchor, constant: -14),
         ])
+    }
+}
+
+/// While a part of a page is chosen that shall go away.
+final class PickPanel: ChoicePanel {
+    var onWider = {}, onNarrower = {}, onRemove = {}, onCancel = {}
+
+    init() {
+        super.init("消したいところを押してください")
+        fill([("やめる", { [weak self] in self?.onCancel() }), ("狭く", { [weak self] in self?.onNarrower() }),
+              ("広く", { [weak self] in self?.onWider() }), ("消す", { [weak self] in self?.onRemove() })])
     }
 
     required init?(coder: NSCoder) { fatalError() }

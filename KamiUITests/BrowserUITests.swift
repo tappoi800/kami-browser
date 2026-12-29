@@ -9,7 +9,7 @@ final class BrowserUITests: XCTestCase {
         app = XCUIApplication()
         app.launchArguments = ["-fresh"]
         app.launchEnvironment["KAMI_OPEN"] = "http://localhost:8123/index.html"
-        if name.contains("testTakingAPartAway") { app.launchEnvironment["KAMI_NOTICE_SECONDS"] = "90" }
+        if name.contains("testTakingAPartAway") || name.contains("testLinksOfAKeptPage") { app.launchEnvironment["KAMI_NOTICE_SECONDS"] = "90" }
         app.launch()
         XCTAssertTrue(app.webViews.staticTexts["テストの入口"].waitForExistence(timeout: 40), "the first page did not open")
     }
@@ -350,6 +350,81 @@ final class BrowserUITests: XCTestCase {
         app.buttons["今のサイトを開く"].tap()
         XCTAssertTrue(app.buttons["タブ一覧"].waitForExistence(timeout: 8))
         XCTAssertEqual(app.buttons["タブ一覧"].value as? String, "2")
+    }
+
+    /// The page with the lecture notes is kept, then what its links lead to, and all is read from there.
+    func testLinksOfAKeptPage() {
+        /// A mark may stand behind the words of a link.
+        func begins(_ words: String) -> XCUIElement { app.webViews.links.matching(NSPredicate(format: "label BEGINSWITH %@", words)).firstMatch }
+        app.terminate()
+        app.launchEnvironment["KAMI_OPEN"] = "http://localhost:8123/course.html"
+        app.launch()
+        XCTAssertTrue(see("講義の配布ページ", 40))
+        pageMenu("ページを保存")
+        openWhenDone("ページを保存しました")
+        XCTAssertTrue(app.buttons["viewer-more"].waitForExistence(timeout: 6))
+        XCTAssertTrue(begins("第1回").waitForExistence(timeout: 10))
+
+        app.buttons["viewer-more"].tap()
+        XCTAssertTrue(app.buttons["リンクを選んで保存"].waitForExistence(timeout: 5))
+        shot("40-viewer-menu")
+        app.buttons["リンクを選んで保存"].tap()
+        XCTAssertTrue(app.staticTexts["choice-words"].waitForExistence(timeout: 5))
+        begins("第1回").tap()
+        XCTAssertTrue(app.staticTexts["1件を選びました"].waitForExistence(timeout: 5))
+        app.buttons["画面の分"].tap()
+        XCTAssertTrue(app.staticTexts["4件を選びました"].waitForExistence(timeout: 5))
+        shot("41-choosing")
+        app.buttons["保存"].tap()
+        let end = app.staticTexts.matching(NSPredicate(format: "identifier == 'notice' AND label CONTAINS '3件を保存'")).firstMatch
+        XCTAssertTrue(end.waitForExistence(timeout: 90))
+        XCTAssertTrue(end.label.contains("「第4回」は保存できませんでした"), end.label)
+        shot("42-links-kept")
+
+        begins("第1回").tap()
+        XCTAssertTrue(app.staticTexts["viewer-title"].waitForExistence(timeout: 5))
+        XCTAssertEqual(app.staticTexts["viewer-title"].label, "第1回")
+        shot("43-pdf")
+        app.buttons["viewer-back"].tap()
+        begins("第2回").tap()
+        let words = app.webViews.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Lecture 2 line 3'")).firstMatch
+        let isRead = words.waitForExistence(timeout: 30)
+        shot("44-word")
+        XCTAssertTrue(isRead, "the Word file does not show")
+        app.buttons["viewer-back"].tap()
+        begins("第3回").tap()
+        XCTAssertTrue(see("第3回の資料"))
+        begins("配布ページへ").tap()
+        XCTAssertTrue(begins("第4回").waitForExistence(timeout: 10))
+
+        // Scrolled first: the bars leave meanwhile and everything moves.
+        app.webViews.firstMatch.swipeUp()
+        Thread.sleep(forTimeInterval: 1.5)
+        begins("参考").press(forDuration: 1.2)
+        let keep = app.buttons["リンク先を保存"].waitForExistence(timeout: 6)
+        shot("45-kept-link-menu")
+        XCTAssertTrue(keep, "no menu for a link")
+        app.buttons["リンク先を保存"].tap()
+        let one = app.staticTexts.matching(NSPredicate(format: "identifier == 'notice' AND label CONTAINS '1件を保存しました'")).firstMatch
+        XCTAssertTrue(one.waitForExistence(timeout: 60))
+        // The bars left while reading on.
+        app.webViews.firstMatch.swipeDown()
+        XCTAssertTrue(app.buttons["viewer-close"].waitForExistence(timeout: 5))
+        app.buttons["viewer-close"].tap()
+        XCTAssertTrue(app.buttons["viewer-close"].waitForNonExistence(timeout: 5))
+
+        openMenu("保存ページ")
+        let rows = app.buttons.matching(NSPredicate(format: "label CONTAINS 'localhost、'"))
+        XCTAssertTrue(rows.firstMatch.waitForExistence(timeout: 6))
+        shot("46-family")
+        XCTAssertEqual(rows.count, 1, "only the page itself stands in the list")
+        XCTAssertTrue(rows.firstMatch.label.contains("中に4件"), rows.firstMatch.label)
+        rows.firstMatch.press(forDuration: 1.2)
+        app.buttons["削除"].tap()
+        notice("中の4件も一緒に削除しました")
+        app.buttons["元に戻す"].tap()
+        XCTAssertTrue(rows.firstMatch.waitForExistence(timeout: 6))
+        XCTAssertTrue(rows.firstMatch.label.contains("中に4件"), rows.firstMatch.label)
     }
 
     private func openWhenDone(_ text: String) {

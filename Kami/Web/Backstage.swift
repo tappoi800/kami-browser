@@ -9,12 +9,16 @@ final class Backstage {
         var url: URL
         var title: String
         var desktop = false
+        /// Links may lead on to another address.
+        var mayMove = false
     }
 
     struct Job {
         /// What is being done, for the notice when it is asked for twice.
         var name: String
         var pages: [Page]
+        /// PDFs and the like are taken as files.
+        var takesFiles = false
         var each: (WebTab, WholePage, Page) async throws -> Void
         /// Pages that failed, and whether the person ended it.
         var done: ([(page: Page, error: Error)], Bool) -> Void
@@ -24,7 +28,14 @@ final class Backstage {
         /// It led somewhere else: a login, or an address that only works once.
         case elsewhere
         case unreachable
-        var errorDescription: String? { self == .elsewhere ? "裏で開くと、別のページになりました" : "裏でページを開けませんでした" }
+        case login
+        var errorDescription: String? {
+            switch self {
+            case .elsewhere: return "裏で開くと、別のページになりました"
+            case .unreachable: return "裏でページを開けませんでした"
+            case .login: return "ログインが必要です"
+            }
+        }
     }
 
     private let makePage: () -> WebTab
@@ -70,6 +81,8 @@ final class Backstage {
             for (i, page) in job.pages.enumerated() where !stopped {
                 current = (job, i, nil)
                 progress(Double(i) / Double(job.pages.count))
+                // One after the other and not in a rush: the site should not take it for an attack.
+                if i > 0 { try? await Task.sleep(nanoseconds: 600_000_000) }
                 do { try await work(on: page) } catch { if !stopped { failed.append((page, error)) } }
             }
             current = nil
@@ -84,7 +97,11 @@ final class Backstage {
     private func work(on page: Page) async throws {
         for attempt in 0..<2 {
             let tab = makePage()
+            tab.catchesFiles = current?.job.takesFiles ?? false
+            tab.downloadFolder = Browser.passingFolder.appendingPathComponent(UUID().uuidString, isDirectory: true)
             defer {
+                tab.endCatching()
+                try? FileManager.default.removeItem(at: tab.downloadFolder)
                 tab.webView.stopLoading()
                 tab.webView.removeFromSuperview()
             }
@@ -94,7 +111,14 @@ final class Backstage {
             place.addSubview(tab.webView)
             tab.load(page.url)
             guard await WholePage.ready(tab, unless: { [weak self] in self?.stopped != false }) else { throw stopped ? WholePage.Trouble.stopped : Trouble.unreachable }
-            guard let url = tab.webView.url, Self.isSame(url, page.url) else { throw Trouble.elsewhere }
+            if tab.caught == nil {
+                guard let url = tab.webView.url else { throw Trouble.unreachable }
+                if page.mayMove, tab.status >= 400 { throw Trouble.unreachable }
+                if !Self.isSame(url, page.url) {
+                    if await asksForPassword(tab) { throw Trouble.login }
+                    if !page.mayMove { throw Trouble.elsewhere }
+                }
+            }
             let work = WholePage(tab)
             current?.work = work
             work.progress = { [weak self] part in
@@ -109,6 +133,14 @@ final class Backstage {
                 // iOS ends pages when memory is short. Once more from the start.
                 if attempt == 0, !stopped, tab.deaths != deaths { continue }
                 throw error
+            }
+        }
+    }
+
+    private func asksForPassword(_ tab: WebTab) async -> Bool {
+        await withCheckedContinuation { done in
+            tab.webView.evaluateJavaScript("[...document.querySelectorAll('input[type=password]')].some(i => i.getClientRects().length > 0)", in: nil, in: .kami) {
+                done.resume(returning: (try? $0.get()) as? Bool ?? false)
             }
         }
     }

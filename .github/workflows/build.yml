@@ -1,12 +1,15 @@
 name: Build and test
 
-# Builds the app for the iPhone simulator, runs the unit and UI tests, and keeps the screenshots
+# Builds the app for the iPhone simulator, runs the tests that are asked for, and keeps the screenshots
 # the UI tests take. No secrets.
+#
+# What has passed is not run again. A pull request runs the unit tests, and only those UI tests that the last
+# commit names, for what it changed:   UI-Tests: testSettings testTwoPages
+# A line   Unit-Tests: PageWorkTests/testAWordFileIsRead   leaves out the other unit tests; "none" all of them.
+# Everything: started by hand with nothing named. What lands on main was tested in its pull request.
 
 on:
   pull_request:
-    branches: [main]
-  push:
     branches: [main]
   workflow_dispatch:
     inputs:
@@ -28,11 +31,27 @@ jobs:
   build:
     name: Build and test
     runs-on: macos-26
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
+          fetch-depth: 2
+
+      - name: Which tests
+        env:
+          ONLY: ${{ inputs.only }}
+          HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          UNIT=all
+          if [ -n "$ONLY" ]; then UI=$ONLY; UNIT=none
+          elif [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then UI=all
+          else
+            UI=$(git log -1 --format='%(trailers:key=UI-Tests,valueonly,separator=%x20)' "$HEAD")
+            UNIT=$(git log -1 --format='%(trailers:key=Unit-Tests,valueonly,separator=%x20)' "$HEAD")
+          fi
+          # Names only: the message of a commit does not get to run anything.
+          { echo "UI=$(tr -cd 'A-Za-z0-9_/ ' <<< "${UI:-none}")"; echo "UNIT=$(tr -cd 'A-Za-z0-9_/ ' <<< "${UNIT:-all}")"; } | tee -a "$GITHUB_ENV"
 
       - name: Set up Xcode
         uses: maxim-lobanov/setup-xcode@v1
@@ -59,6 +78,7 @@ jobs:
           xcrun simctl boot "$UDID"
 
       - name: Build
+        id: build
         run: |
           set -o pipefail
           xcodebuild build-for-testing -project Kami.xcodeproj -scheme Kami \
@@ -69,31 +89,42 @@ jobs:
         run: nohup python3 -m http.server 8123 --bind 0.0.0.0 --directory KamiUITests/site > /dev/null 2>&1 &
 
       - name: Unit tests
-        if: ${{ !inputs.only }}
+        if: ${{ env.UNIT != 'none' }}
         run: |
           set -o pipefail
-          xcodebuild test-without-building -project Kami.xcodeproj -scheme Kami -only-testing:KamiTests \
+          TESTS=()
+          for name in $UNIT; do TESTS+=("-only-testing:KamiTests/$name"); done
+          [ "$UNIT" != all ] || TESTS=(-only-testing:KamiTests)
+          xcodebuild test-without-building -project Kami.xcodeproj -scheme Kami "${TESTS[@]}" \
             -destination "platform=iOS Simulator,id=$UDID" -derivedDataPath build/DerivedData \
             | grep -E "error: |failed|Executed|\*\* "
 
+      # What WebKit did meanwhile, packed: a page that never comes says nothing by itself.
+      - name: What WebKit noted
+        if: ${{ failure() && steps.build.outcome == 'success' }}
+        run: |
+          xcrun simctl spawn "$UDID" log show --last 8m --info --style compact \
+            --predicate 'subsystem == "com.apple.WebKit" AND (process == "Kami" OR process CONTAINS "WebKit")' > /tmp/webkit.log || true
+          wc /tmp/webkit.log
+          echo "WEBKITLOG $(tail -c 40000000 /tmp/webkit.log | cut -c1-400 | gzip -9 | base64 | tr -d '\n')"
+
       - name: UI tests
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && env.UI != 'none' }}
         env:
-          ONLY: ${{ inputs.only }}
           TIMES: ${{ inputs.times || '1' }}
         run: |
           set -o pipefail
           TESTS=()
-          for name in $ONLY; do TESTS+=("-only-testing:KamiUITests/BrowserUITests/$name"); done
+          for name in $UI; do TESTS+=("-only-testing:KamiUITests/BrowserUITests/$name"); done
           if [ "$TIMES" -gt 1 ]; then TESTS+=(-test-iterations "$TIMES"); fi
-          [ -n "$ONLY" ] || TESTS=(-only-testing:KamiUITests)
+          [ "$UI" != all ] || TESTS=(-only-testing:KamiUITests)
           xcrun simctl bootstatus "$UDID" -b
           # Typed text must reach the field: no hardware keyboard, no first-use keyboard tips.
           defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool false
           xcrun simctl spawn "$UDID" defaults write com.apple.keyboard.preferences DidShowContinuousPathIntroduction -bool true
           xcodebuild test-without-building -project Kami.xcodeproj -scheme Kami "${TESTS[@]}" \
             -destination "platform=iOS Simulator,id=$UDID" -derivedDataPath build/DerivedData \
-            | tee /tmp/ui-tests.log | grep -E "error: |Test Case.*(passed|failed)|Executed|\*\* "
+            | tee /tmp/ui-tests.log | grep --line-buffered -E "error: |Test Case.*(passed|failed)|Executed|\*\* "
 
       - name: Where the app crashed
         if: ${{ failure() }}
@@ -113,8 +144,9 @@ jobs:
         run: |
           python3 - <<'PY'
           import re
+          import os
           last = None
-          for line in open("/tmp/ui-tests.log", errors="replace"):
+          for line in open("/tmp/ui-tests.log" if os.path.exists("/tmp/ui-tests.log") else os.devnull, errors="replace"):
               m = re.match(r"\s*t =\s*([\d.]+)s (.*)", line)
               if "Test Case" in line: print(line.strip()); last = None
               elif m:

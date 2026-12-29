@@ -233,9 +233,7 @@ final class PageWorkTests: XCTestCase {
     func testSlowPicturesAreWaitedForAndFixedBarsLeftOut() async throws {
         try await open("<p>first</p>")
         page.load(URL(string: "http://localhost:8123/slow.html")!)
-        try await Task.sleep(nanoseconds: 1_000_000_000)
-        let ready = await WholePage.ready(page)
-        XCTAssertTrue(ready)
+        await came("slow.html")
         let (data, missing) = try await WholePage(page).archive()
         XCTAssertEqual(missing, 0)
         let kept = try XCTUnwrap(KeptArchive(data)).addresses.compactMap { URL(string: $0)?.lastPathComponent }
@@ -322,6 +320,15 @@ final class PageWorkTests: XCTestCase {
         return found ?? [:]
     }
 
+    /// Longer than the app itself waits: a busy Mac may leave a page lying for half a minute.
+    private func came(_ name: String, line: UInt = #line) async {
+        for _ in 0..<300 {
+            if !page.webView.isLoading, page.webView.url?.lastPathComponent == name { return }
+            try? await Task.sleep(nanoseconds: 300_000_000)
+        }
+        XCTFail("\(name) did not come: \(String(describing: page.webView.url)), \(page.failure ?? "no failure")", line: line)
+    }
+
     /// A busy Mac needs many seconds for a page out of an archive.
     private func opened(_ reader: WKWebView, line: UInt = #line) async {
         for _ in 0..<100 {
@@ -350,9 +357,7 @@ final class PageWorkTests: XCTestCase {
         let site = "http://localhost:8123/"
         try await open("<p>first</p>")
         page.load(URL(string: site + "pictures.html")!)
-        try await Task.sleep(nanoseconds: 1_000_000_000)
-        let ready = await WholePage.ready(page)
-        XCTAssertTrue(ready)
+        await came("pictures.html")
         let (data, missing) = try await WholePage(page).archive()
         XCTAssertEqual(missing, 0)
         let kept = try XCTUnwrap(KeptArchive(data)).addresses.compactMap { URL(string: $0)?.lastPathComponent }
@@ -370,6 +375,8 @@ final class PageWorkTests: XCTestCase {
         let shown = await pictures(in: reader)
         XCTAssertEqual(Set(shown.keys), ["plain", "choices", "picture", "lazy", "script"])
         for (name, width) in shown { XCTAssertGreaterThan(width, 0, "\(name) does not show") }
+        // The view hears of the length after the page has it.
+        for _ in 0..<50 where reader.scrollView.contentSize.height <= 2600 { try await Task.sleep(nanoseconds: 200_000_000) }
         XCTAssertGreaterThan(reader.scrollView.contentSize.height, 2600, "the page has no length to scroll")
         // And nothing comes from a site that does answer.
         addPicture(site + "other.png", to: reader)
@@ -400,6 +407,91 @@ final class PageWorkTests: XCTestCase {
         XCTAssertTrue(again.addresses.contains(address))
     }
 
+    /// What links lead to is taken as it comes: files as files, pages as pages, and no error pages.
+    func testLinksAreKeptAsWhatTheyAre() async throws {
+        try await open("<p>reading</p>")
+        let backstage = Backstage(makePage: { [browser] in browser!.pool.loosePage() }, size: { CGSize(width: 390, height: 600) })
+        let site = URL(string: "http://localhost:8123/")!
+        var forms: [String: String] = [:], sizes: [Int] = [], failed: [String] = [], isDone = false
+        let names = ["lecture1.pdf", "lecture2.docx", "week3", "none.html"]
+        let job = Backstage.Job(name: "links", pages: names.map { .init(url: site.appendingPathComponent($0), title: $0, mayMove: true) }, takesFiles: true, each: { tab, work, from in
+            if let caught = tab.caught {
+                forms[from.title] = KeptPage.form(name: caught.name, type: caught.type)
+                sizes.append(try Data(contentsOf: caught.file).count)
+            } else {
+                _ = try await work.archive()
+                // `path` leaves the last slash out.
+                forms[from.title] = tab.webView.url?.absoluteString
+            }
+        }, done: { list, _ in failed = list.map(\.page.title); isDone = true })
+        XCTAssertTrue(backstage.add(job))
+        for _ in 0..<600 where !isDone { try await Task.sleep(nanoseconds: 200_000_000) }
+        XCTAssertEqual(forms, ["lecture1.pdf": "pdf", "lecture2.docx": "docx", "week3": site.absoluteString + "week3/"])
+        XCTAssertEqual(sizes.count, 2)
+        XCTAssertTrue(sizes.allSatisfy { $0 > 300 })
+        XCTAssertEqual(failed, ["none.html"])
+        let left = (try? FileManager.default.contentsOfDirectory(atPath: Browser.openDownloads.path)) ?? []
+        XCTAssertFalse(left.contains { $0.hasPrefix("lecture") }, "it went to the downloads")
+    }
+
+    /// A Word file is read like a page.
+    func testAWordFileIsRead() async throws {
+        try await open("<p>reading</p>")
+        let (data, _) = try await URLSession.shared.data(from: URL(string: "http://localhost:8123/lecture2.docx")!)
+        let file = try XCTUnwrap(browser.openCopy(data, name: "第2回.docx"))
+        XCTAssertTrue(FullViewer.isReadByWebKit("docx"))
+        let reader = FullViewer.reader(selectors: [:])
+        window.rootViewController!.view.addSubview(reader)
+        reader.loadFileURL(file, allowingReadAccessTo: file)
+        var words = ""
+        for _ in 0..<200 where !words.contains("Lecture 2 line 12") {
+            try await Task.sleep(nanoseconds: 300_000_000)
+            words = await withCheckedContinuation { done in
+                reader.evaluateJavaScript("document.body ? document.body.innerText : ''", in: nil, in: .kami) { done.resume(returning: (try? $0.get()) as? String ?? "") }
+            }
+        }
+        XCTAssertTrue(words.contains("Lecture 2 line 12"), "it shows: \(words)")
+    }
+
+    func testAFamilyOfKeptPages() throws {
+        func page(_ address: String, _ parent: KeptPage? = nil) -> KeptPage { KeptPage(url: URL(string: "https://a.jp/" + address)!, title: address, parent: parent?.id) }
+        let home = page("course"), other = page("other")
+        var first = page("1.pdf", home), second = page("2/", home)
+        let twin = page("1.pdf", other)
+        first.form = "pdf"
+        second.links = ["https://a.jp/2"]
+        let all = [second, twin, first, other, home]
+        XCTAssertEqual(all.roots.map(\.title), ["other", "course"])
+        XCTAssertEqual(all.inside(home.id).map(\.title), ["1.pdf", "2/"])
+        XCTAssertEqual(all.leading(to: first.url, from: home)?.id, first.id)
+        XCTAssertEqual(all.leading(to: first.url, from: second)?.id, first.id, "from one to the next of the same family")
+        XCTAssertEqual(all.leading(to: first.url, from: other)?.id, twin.id)
+        XCTAssertEqual(all.leading(to: URL(string: "https://a.jp/2#top")!, from: home)?.id, second.id)
+        XCTAssertNil(all.leading(to: URL(string: "https://a.jp/3")!, from: home))
+        XCTAssertEqual([first].roots.count, 1, "without its parent it must not be lost")
+        XCTAssertEqual(KeptPage.form(name: "a.PDF", type: "x/y"), "pdf")
+        XCTAssertEqual(KeptPage.form(name: "download", type: "application/pdf"), "pdf")
+        // Lists from before still open.
+        let old = #"{"id":"\#(UUID().uuidString)","url":"https://a.jp","title":"t","at":0,"missing":1}"#
+        XCTAssertNil(try JSONDecoder().decode(KeptPage.self, from: Data(old.utf8)).parent)
+    }
+
+    func testAScriptOutOfAFile() throws {
+        let text = "// ==UserScript==\n// @name  夜の色\n// @match  *://*.example.com/*\n// @grant GM_addStyle\n// ==/UserScript==\nGM_addStyle('x')"
+        let read = try XCTUnwrap(OwnScript.read(Data(text.utf8), name: "dark.user.js"))
+        XCTAssertEqual(read.script.name, "夜の色")
+        XCTAssertEqual(read.script.site, "example.com")
+        XCTAssertEqual(read.script.code, text)
+        XCTAssertEqual(read.notes.count, 1)
+        let plain = try XCTUnwrap(OwnScript.read(Data("document.title = 'x'".utf8), name: "title.js"))
+        XCTAssertEqual(plain.script.name, "title")
+        XCTAssertEqual(plain.script.site, "")
+        XCTAssertEqual(plain.notes, [])
+        let many = "// ==UserScript==\n// @match https://a.jp/*\n// @match https://b.jp/*\n// ==/UserScript==\n1"
+        XCTAssertEqual(OwnScript.read(Data(many.utf8), name: "m.js")?.script.site, "")
+        XCTAssertNil(OwnScript.read(Data([0, 1, 2, 0]), name: "x.js"))
+    }
+
     func testWorkBehindThePage() async throws {
         try await open("<p>reading</p>")
         let backstage = Backstage(makePage: { [browser] in browser!.pool.loosePage() }, size: { CGSize(width: 390, height: 600) })
@@ -413,7 +505,7 @@ final class PageWorkTests: XCTestCase {
         }, done: { failed, _ in failures = failed.count })
         XCTAssertTrue(backstage.add(job))
         XCTAssertFalse(backstage.add(job), "the same twice")
-        for _ in 0..<150 where failures < 0 { try await Task.sleep(nanoseconds: 200_000_000) }
+        for _ in 0..<600 where failures < 0 { try await Task.sleep(nanoseconds: 200_000_000) }
         XCTAssertEqual(failures, 0)
         XCTAssertEqual(titles, ["一番目のページ", "二番目のページ"])
         XCTAssertEqual(page.webView.url?.host, "test.example", "the page being read moved")

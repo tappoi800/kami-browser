@@ -196,12 +196,16 @@ final class WholePage {
 
     /// Waits until a page that was just started has come, or gives up.
     static func ready(_ page: WebTab, unless stopped: () -> Bool = { false }) async -> Bool {
-        for _ in 0..<100 {
+        var turns = 0
+        // A file may be large.
+        while turns < (page.isCatching ? 1200 : 100) {
+            turns += 1
             if stopped() { return false }
             if page.failure != nil { return false }
-            if !page.webView.isLoading, page.webView.url != nil { return true }
+            if page.caught != nil { return true }
+            if !page.isCatching, !page.webView.isLoading, page.webView.url != nil { return true }
             try? await Task.sleep(nanoseconds: 250_000_000)
         }
-        return page.webView.url != nil && page.webView.estimatedProgress > 0.6
+        return !page.isCatching && page.webView.url != nil && page.webView.estimatedProgress > 0.6
     }
 }

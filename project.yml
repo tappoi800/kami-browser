@@ -7,7 +7,7 @@ options:
   developmentLanguage: ja
 settings:
   base:
-    MARKETING_VERSION: "0.4.0"
+    MARKETING_VERSION: "0.5.0"
     CURRENT_PROJECT_VERSION: "1"
     SWIFT_VERSION: "5.0"
 targets:
@@ -52,6 +52,7 @@ targets:
     platform: iOS
     sources:
       - path: KamiUITests
+        excludes: [site]
     dependencies:
       - target: Kami
     settings:
