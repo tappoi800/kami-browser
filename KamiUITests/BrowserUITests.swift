@@ -387,7 +387,7 @@ final class BrowserUITests: XCTestCase {
         shot("43-pdf")
         app.buttons["viewer-back"].tap()
         begins("第2回").tap()
-        Thread.sleep(forTimeInterval: 3)
+        Thread.sleep(forTimeInterval: 8)
         shot("44-word")
         app.buttons["viewer-back"].tap()
         begins("第3回").tap()
@@ -395,9 +395,13 @@ final class BrowserUITests: XCTestCase {
         begins("配布ページへ").tap()
         XCTAssertTrue(begins("第4回").waitForExistence(timeout: 10))
 
+        // Scrolled first: the bars leave meanwhile and everything moves.
+        app.webViews.firstMatch.swipeUp()
+        Thread.sleep(forTimeInterval: 1.5)
         begins("参考").press(forDuration: 1.2)
-        XCTAssertTrue(app.buttons["リンク先を保存"].waitForExistence(timeout: 6))
+        let keep = app.buttons["リンク先を保存"].waitForExistence(timeout: 6)
         shot("45-kept-link-menu")
+        XCTAssertTrue(keep, "no menu for a link")
         app.buttons["リンク先を保存"].tap()
         let one = app.staticTexts.matching(NSPredicate(format: "identifier == 'notice' AND label CONTAINS '1件を保存しました'")).firstMatch
         XCTAssertTrue(one.waitForExistence(timeout: 60))

@@ -233,9 +233,7 @@ final class PageWorkTests: XCTestCase {
     func testSlowPicturesAreWaitedForAndFixedBarsLeftOut() async throws {
         try await open("<p>first</p>")
         page.load(URL(string: "http://localhost:8123/slow.html")!)
-        try await Task.sleep(nanoseconds: 1_000_000_000)
-        let ready = await WholePage.ready(page)
-        XCTAssertTrue(ready)
+        await came("slow.html")
         let (data, missing) = try await WholePage(page).archive()
         XCTAssertEqual(missing, 0)
         let kept = try XCTUnwrap(KeptArchive(data)).addresses.compactMap { URL(string: $0)?.lastPathComponent }
@@ -322,6 +320,15 @@ final class PageWorkTests: XCTestCase {
         return found ?? [:]
     }
 
+    /// Longer than the app itself waits: a busy Mac may leave a page lying for half a minute.
+    private func came(_ name: String, line: UInt = #line) async {
+        for _ in 0..<300 {
+            if !page.webView.isLoading, page.webView.url?.lastPathComponent == name { return }
+            try? await Task.sleep(nanoseconds: 300_000_000)
+        }
+        XCTFail("\(name) did not come: \(String(describing: page.webView.url)), \(page.failure ?? "no failure")", line: line)
+    }
+
     /// A busy Mac needs many seconds for a page out of an archive.
     private func opened(_ reader: WKWebView, line: UInt = #line) async {
         for _ in 0..<100 {
@@ -350,9 +357,7 @@ final class PageWorkTests: XCTestCase {
         let site = "http://localhost:8123/"
         try await open("<p>first</p>")
         page.load(URL(string: site + "pictures.html")!)
-        try await Task.sleep(nanoseconds: 1_000_000_000)
-        let ready = await WholePage.ready(page)
-        XCTAssertTrue(ready)
+        await came("pictures.html")
         let (data, missing) = try await WholePage(page).archive()
         XCTAssertEqual(missing, 0)
         let kept = try XCTUnwrap(KeptArchive(data)).addresses.compactMap { URL(string: $0)?.lastPathComponent }
@@ -370,6 +375,8 @@ final class PageWorkTests: XCTestCase {
         let shown = await pictures(in: reader)
         XCTAssertEqual(Set(shown.keys), ["plain", "choices", "picture", "lazy", "script"])
         for (name, width) in shown { XCTAssertGreaterThan(width, 0, "\(name) does not show") }
+        // The view hears of the length after the page has it.
+        for _ in 0..<50 where reader.scrollView.contentSize.height <= 2600 { try await Task.sleep(nanoseconds: 200_000_000) }
         XCTAssertGreaterThan(reader.scrollView.contentSize.height, 2600, "the page has no length to scroll")
         // And nothing comes from a site that does answer.
         addPicture(site + "other.png", to: reader)
