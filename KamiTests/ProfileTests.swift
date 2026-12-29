@@ -248,7 +248,7 @@ final class PageWorkTests: XCTestCase {
         window.rootViewController!.view.addSubview(reader)
         await KeptSeal.close(reader, archive: data, page: address)
         reader.load(data, mimeType: "application/x-webarchive", characterEncodingName: "utf-8", baseURL: address)
-        try await Task.sleep(nanoseconds: 2_000_000_000)
+        await opened(reader)
         let shown = await pictures(in: reader)
         XCTAssertEqual(Set(shown.keys), ["stand", "slow", "after"])
         for (name, width) in shown { XCTAssertGreaterThan(width, 1, "\(name) does not show") }
@@ -322,6 +322,15 @@ final class PageWorkTests: XCTestCase {
         return found ?? [:]
     }
 
+    /// A busy Mac needs many seconds for a page out of an archive.
+    private func opened(_ reader: WKWebView, line: UInt = #line) async {
+        for _ in 0..<100 {
+            if !reader.isLoading, await pictures(in: reader).isEmpty == false { return }
+            try? await Task.sleep(nanoseconds: 300_000_000)
+        }
+        XCTFail("the kept page did not open: \(String(describing: reader.url)), loading \(reader.isLoading), \(reader.estimatedProgress)", line: line)
+    }
+
     func testTheRoomForTheClockIsNotPhotographed() async throws {
         try await open("<div style='height:30px;background:#00f'></div><div style='height:900px;background:#f00'></div>")
         XCTAssertGreaterThan(page.webView.safeAreaInsets.top, 0, "nothing to test here")
@@ -357,7 +366,7 @@ final class PageWorkTests: XCTestCase {
         window.rootViewController!.view.addSubview(reader)
         await KeptSeal.close(reader, archive: gone, page: address)
         reader.load(gone, mimeType: "application/x-webarchive", characterEncodingName: "utf-8", baseURL: address)
-        try await Task.sleep(nanoseconds: 2_000_000_000)
+        await opened(reader)
         let shown = await pictures(in: reader)
         XCTAssertEqual(Set(shown.keys), ["plain", "choices", "picture", "lazy", "script"])
         for (name, width) in shown { XCTAssertGreaterThan(width, 0, "\(name) does not show") }
