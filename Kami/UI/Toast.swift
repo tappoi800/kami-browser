@@ -32,6 +32,9 @@ final class Toast {
     private var hiding: DispatchWorkItem?
     private var run: (() -> Void)?
 
+    /// How long a notice with something to press stays. The UI tests ask for more: a slow Mac needs many seconds for one look at the screen.
+    static let actionStays = ProcessInfo.processInfo.environment["KAMI_NOTICE_SECONDS"].flatMap(Double.init) ?? 5.5
+
     func show(_ notice: Browser.Notice, in scene: UIWindowScene?) {
         guard let scene else { return }
         if window == nil { build(in: scene) }
@@ -46,7 +49,7 @@ final class Toast {
         UIAccessibility.post(notification: .announcement, argument: notice.text)
         let item = DispatchWorkItem { [weak self] in self?.hide() }
         hiding = item
-        DispatchQueue.main.asyncAfter(deadline: .now() + (notice.action == nil ? 2.4 : 5.5), execute: item)
+        DispatchQueue.main.asyncAfter(deadline: .now() + (notice.action == nil ? 2.4 : Self.actionStays), execute: item)
     }
 
     /// Follows the bottom bar as it hides and returns.

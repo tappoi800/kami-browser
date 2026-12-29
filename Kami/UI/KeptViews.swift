@@ -1,6 +1,42 @@
 import QuickLook
 import SwiftUI
 
+private extension Browser {
+    /// Out of the list at once, with a way back for a while.
+    func discard<Item>(_ gone: [Item], from shelf: Shelf<Item>) {
+        guard !gone.isEmpty else { return }
+        let back = shelf.remove(gone)
+        notices.send(.init(text: "削除しました", action: "元に戻す", run: back))
+        Task {
+            try? await Task.sleep(nanoseconds: UInt64((Toast.actionStays + 5) * 1_000_000_000))
+            shelf.forget(gone)
+        }
+    }
+}
+
+/// What a long press on a row offers.
+private struct RowMenu: View {
+    let browser: Browser
+    var url: URL?
+    var open: () -> Void
+    var send: (() -> Void)?
+    var delete: () -> Void
+
+    var body: some View {
+        Button("開く", systemImage: "eye", action: open)
+        if let url {
+            Button("今のサイトを開く", systemImage: "safari") { FullViewer.leave(for: url, browser: browser) }
+            Button("URLをコピー", systemImage: "doc.on.doc") {
+                UIPasteboard.general.url = url
+                browser.notices.send(.init(text: "URLをコピーしました"))
+            }
+        }
+        if let send { Button("写真アプリに送る", systemImage: "photo.badge.plus", action: send) }
+        Divider()
+        Button("削除", systemImage: "trash", role: .destructive, action: delete)
+    }
+}
+
 /// Whole-page pictures of this profile.
 struct ShotsView: View {
     @EnvironmentObject private var browser: Browser
@@ -16,9 +52,13 @@ private struct ShotsList: View {
             ForEach(shelf.items) { shot in
                 Button { FullViewer.show(.shot(shot), browser: browser) } label: { KeptRow(title: shot.title, url: shot.url, at: shot.at) }
                     .foregroundStyle(.primary)
+                    .contextMenu {
+                        RowMenu(browser: browser, url: shot.url, open: { FullViewer.show(.shot(shot), browser: browser) },
+                                send: { FullViewer.askToSend(shot, browser: browser) }, delete: { browser.discard([shot], from: shelf) })
+                    }
                     .listRowBackground(Color.card)
             }
-            .onDelete { $0.compactMap { shelf.items[safe: $0] }.forEach(shelf.remove) }
+            .onDelete { browser.discard($0.compactMap { shelf.items[safe: $0] }, from: shelf) }
         }
         .solidGround()
         .overlay { if shelf.items.isEmpty { ContentUnavailableView("まだありません", systemImage: "camera.viewfinder", description: Text("右上の「…」から、ページ全体を撮れます。")) } }
@@ -78,8 +118,12 @@ private struct KeptList: View {
                             }
                         }
                         .foregroundStyle(.primary)
+                        .contextMenu {
+                            RowMenu(browser: browser, url: page.url, open: { FullViewer.show(.page(page), browser: browser) },
+                                    delete: { browser.discard([page], from: shelf) })
+                        }
                     }
-                    .onDelete { $0.compactMap { pile.pages[safe: $0] }.forEach(shelf.remove) }
+                    .onDelete { browser.discard($0.compactMap { pile.pages[safe: $0] }, from: shelf) }
                 }
                 .listRowBackground(Color.card)
             }
@@ -112,9 +156,13 @@ private struct DownloadsList: View {
                     }
                 }
                 .foregroundStyle(.primary)
+                .contextMenu {
+                    RowMenu(browser: browser, open: { shown = browser.openCopy(shelf.vault.read(file.file), name: file.name) },
+                            delete: { browser.discard([file], from: shelf) })
+                }
                 .listRowBackground(Color.card)
             }
-            .onDelete { $0.compactMap { shelf.items[safe: $0] }.forEach(shelf.remove) }
+            .onDelete { browser.discard($0.compactMap { shelf.items[safe: $0] }, from: shelf) }
         }
         .solidGround()
         .overlay { if shelf.items.isEmpty { ContentUnavailableView("まだありません", systemImage: "arrow.down.circle") } }

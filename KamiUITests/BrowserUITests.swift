@@ -9,6 +9,7 @@ final class BrowserUITests: XCTestCase {
         app = XCUIApplication()
         app.launchArguments = ["-fresh"]
         app.launchEnvironment["KAMI_OPEN"] = "http://localhost:8123/index.html"
+        if name.contains("testTakingAPartAway") { app.launchEnvironment["KAMI_NOTICE_SECONDS"] = "90" }
         app.launch()
         XCTAssertTrue(app.webViews.staticTexts["テストの入口"].waitForExistence(timeout: 40), "the first page did not open")
     }
@@ -187,7 +188,10 @@ final class BrowserUITests: XCTestCase {
         app.launchArguments = ["-keep"]
         app.launchEnvironment = [:]
         app.launch()
-        XCTAssertTrue(see("テストの入口", 30))
+        if !see("テストの入口", 30) {
+            shot("98-second-start")
+            XCTFail("nothing after the second start, state \(app.state.rawValue)")
+        }
         XCTAssertEqual(app.buttons["タブ一覧"].value as? String, "2")
     }
 
@@ -313,9 +317,11 @@ final class BrowserUITests: XCTestCase {
         XCTAssertTrue(see("テストの入口"), "the kept page shows nothing")
         XCTAssertFalse(advert.exists && advert.isHittable, "the part taken away is back on the kept page")
         shot("28-kept-page")
-        app.swipeUp()
+        // Reading on moves the page and takes the bars away.
+        for _ in 0..<3 where app.buttons["viewer-back"].isHittable { app.webViews.firstMatch.swipeUp() }
         shot("29-kept-page-reading")
-        app.swipeDown()
+        XCTAssertFalse(app.buttons["viewer-back"].isHittable, "the kept page does not scroll")
+        for _ in 0..<3 where !app.buttons["viewer-back"].isHittable { app.webViews.firstMatch.swipeDown() }
         app.buttons["viewer-back"].tap()
         XCTAssertTrue(app.buttons["viewer-back"].waitForNonExistence(timeout: 5), "the viewer does not close")
 
@@ -324,6 +330,21 @@ final class BrowserUITests: XCTestCase {
         let row = app.buttons.matching(NSPredicate(format: "label CONTAINS 'テストの入口'")).firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 6))
         shot("30-kept-list")
+        row.press(forDuration: 1.2)
+        XCTAssertTrue(app.buttons["削除"].waitForExistence(timeout: 6))
+        shot("31-kept-menu")
+        app.buttons["削除"].tap()
+        notice("削除しました")
+        XCTAssertTrue(row.waitForNonExistence(timeout: 6))
+        shot("32-kept-deleted")
+        app.buttons["元に戻す"].tap()
+        XCTAssertTrue(row.waitForExistence(timeout: 6), "what was deleted does not come back")
+        row.press(forDuration: 1.2)
+        app.buttons["開く"].tap()
+        XCTAssertTrue(app.buttons["viewer-close"].waitForExistence(timeout: 6))
+        shot("33-kept-from-menu")
+        app.buttons["viewer-close"].tap()
+        XCTAssertTrue(app.buttons["viewer-close"].waitForNonExistence(timeout: 5), "× does not close")
         row.tap()
         XCTAssertTrue(app.staticTexts["viewer-title"].waitForExistence(timeout: 6))
         app.buttons["今のサイトを開く"].tap()

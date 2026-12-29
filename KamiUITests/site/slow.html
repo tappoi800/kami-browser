@@ -1,0 +1,17 @@
+<!doctype html><html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>遅い画像のページ</title>
+<style>body{font:18px sans-serif;margin:0;padding-top:50px}.photo{display:block;width:60px;height:30px}
+#menu{position:fixed;top:0;left:0;right:0;height:50px;background:#00f}#app{position:fixed;bottom:0;left:0;right:0;height:60px;background:#00f}
+#whole{position:fixed;inset:0;z-index:-1;background:#ffc}#ask{position:fixed;inset:0;background:#0008;display:none}h2{position:sticky;top:0;margin:0}</style>
+<div id="whole"></div><div id="menu">メニュー</div><div id="app">アプリで開く</div><div id="ask">Cookieの確認</div>
+<!-- Its script never comes, only the stand-in is there. -->
+<img class="photo" id="stand" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" data-src="wide.png">
+<div style="height:1500px"></div><h2>見出し</h2><div style="height:1500px"></div>
+<!-- Comes long after it was scrolled to, and brings another one with it. -->
+<img class="photo" id="slow" data-src="late.png?slow"><div id="more"></div><div style="height:300px"></div>
+<script>
+setTimeout(() => ask.style.display = 'block', 300);
+new IntersectionObserver((es, o) => { for (const e of es) if (e.isIntersecting) { o.disconnect(); setTimeout(() => {
+  e.target.src = e.target.dataset.src;
+  setTimeout(() => { const i = new Image(); i.id = 'after'; i.className = 'photo'; i.dataset.src = 'other.png'; more.append(i); setTimeout(() => i.src = i.dataset.src, 700); }, 300);
+}, 1200); } }).observe(slow);
+</script></html>

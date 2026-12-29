@@ -51,11 +51,18 @@ struct Vault {
 final class Shelf<Item: Codable & Identifiable>: ObservableObject where Item.ID == UUID {
     @Published private(set) var items: [Item] = []
     let vault: Vault
+    /// Taken out of the list, with the files still there: it can come back. Written down, so that the files go
+    /// at the next start at the latest.
+    private var leaving: [Item] = []
 
     init(_ vault: Vault) {
         self.vault = vault
         vault.leaveOutOfBackup()
         if let data = vault.read("list.json"), let list = try? JSONDecoder().decode([Item].self, from: data) { items = list }
+        if let data = vault.read("leaving.json"), let list = try? JSONDecoder().decode([Item].self, from: data) {
+            list.filter { old in !items.contains { $0.id == old.id } }.forEach(erase)
+            vault.remove("leaving.json")
+        }
     }
 
     /// Newest first. The files must be written before.
@@ -64,13 +71,42 @@ final class Shelf<Item: Codable & Identifiable>: ObservableObject where Item.ID 
         do { try save() } catch { items.removeFirst(); throw error }
     }
 
-    func remove(_ item: Item) {
-        items.removeAll { $0.id == item.id }
-        for name in vault.names where name.hasPrefix(item.id.uuidString) { vault.remove(name) }
+    /// Takes them out. The files stay until `forget`, or until the next start.
+    /// What comes back puts them where they were.
+    func remove(_ gone: [Item]) -> () -> Void {
+        // Counted from the end, because new ones come in at the front.
+        let places = gone.compactMap { item in items.firstIndex { $0.id == item.id }.map { (item, items.count - $0) } }
+        guard !places.isEmpty else { return {} }
+        let ids = Set(places.map { $0.0.id })
+        items.removeAll { ids.contains($0.id) }
+        leaving += places.map { $0.0 }
+        try? save()
+        return { [weak self] in
+            guard let self else { return }
+            for (item, place) in places.sorted(by: { $0.1 < $1.1 }) where leaving.contains(where: { $0.id == item.id }) {
+                leaving.removeAll { $0.id == item.id }
+                items.insert(item, at: max(0, items.count + 1 - place))
+            }
+            try? save()
+        }
+    }
+
+    /// Deletes the files of those that did not come back.
+    func forget(_ gone: [Item]) {
+        let ids = Set(gone.map(\.id))
+        leaving.filter { ids.contains($0.id) }.forEach(erase)
+        leaving.removeAll { ids.contains($0.id) }
         try? save()
     }
 
-    private func save() throws { try vault.write(JSONEncoder().encode(items), as: "list.json") }
+    private func erase(_ item: Item) {
+        for name in vault.names where name.hasPrefix(item.id.uuidString) { vault.remove(name) }
+    }
+
+    private func save() throws {
+        try vault.write(JSONEncoder().encode(items), as: "list.json")
+        if leaving.isEmpty { vault.remove("leaving.json") } else { try vault.write(JSONEncoder().encode(leaving), as: "leaving.json") }
+    }
 }
 
 struct WholeShot: Codable, Identifiable {

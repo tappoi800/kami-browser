@@ -11,6 +11,7 @@ final class FullViewer: UIViewController {
     private let browser: Browser
     private let top = UIView(), bottom = UIView(), stage = UIView()
     private let heading = UILabel(), detail = UILabel()
+    private lazy var close = UIButton.symbol("xmark", label: "閉じる", size: 18) { [weak self] in self?.dismiss(animated: true) }
     private var topHeight: NSLayoutConstraint!, bottomEdge: NSLayoutConstraint!, bottomHeight: NSLayoutConstraint!
     private var scrolling: NSKeyValueObservation?
     private var lastY: CGFloat = 0
@@ -19,10 +20,19 @@ final class FullViewer: UIViewController {
     /// The kept pages gone through by links, the one on screen last.
     private var trail: [(page: KeptPage, view: WKWebView)] = []
 
-    static func show(_ content: Content, browser: Browser) {
-        guard let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first,
-              var top = scene.ownWindow?.rootViewController else { return }
+    private static var ground: UIViewController? {
+        UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first?.ownWindow?.rootViewController
+    }
+
+    /// Whatever lies on top.
+    private static var front: UIViewController? {
+        guard var top = ground else { return nil }
         while let next = top.presentedViewController, !next.isBeingDismissed { top = next }
+        return top
+    }
+
+    static func show(_ content: Content, browser: Browser) {
+        guard let top = front else { return }
         let viewer = FullViewer(content, browser: browser)
         viewer.modalPresentationStyle = .fullScreen
         top.present(viewer, animated: true)
@@ -58,6 +68,10 @@ final class FullViewer: UIViewController {
         words.spacing = 1
         words.translatesAutoresizingMaskIntoConstraints = false
         top.addSubview(words)
+        // Closes the viewer in one go, however many links were followed. "戻る" goes one step.
+        close.accessibilityIdentifier = "viewer-close"
+        close.translatesAutoresizingMaskIntoConstraints = false
+        top.addSubview(close)
 
         let row = UIStackView(arrangedSubviews: buttons())
         row.distribution = .fillEqually
@@ -75,7 +89,10 @@ final class FullViewer: UIViewController {
             stage.leadingAnchor.constraint(equalTo: view.leadingAnchor), stage.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             words.bottomAnchor.constraint(equalTo: top.bottomAnchor, constant: -7),
             words.centerXAnchor.constraint(equalTo: top.centerXAnchor),
-            words.widthAnchor.constraint(lessThanOrEqualTo: top.widthAnchor, constant: -40),
+            words.widthAnchor.constraint(lessThanOrEqualTo: top.widthAnchor, constant: -112),
+            close.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 6),
+            close.centerYAnchor.constraint(equalTo: words.centerYAnchor),
+            close.widthAnchor.constraint(equalToConstant: 46), close.heightAnchor.constraint(equalToConstant: 46),
             row.topAnchor.constraint(equalTo: bottom.topAnchor), row.heightAnchor.constraint(equalToConstant: 50),
             row.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 6),
             row.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -6),
@@ -107,6 +124,7 @@ final class FullViewer: UIViewController {
         bottomEdge.constant = slim ? 0 : -bottomHeight.constant
         heading.alpha = slim ? 0 : 1
         detail.alpha = slim ? 0 : 1
+        close.alpha = slim ? 0 : 1
     }
 
     private func buttons() -> [UIView] {
@@ -114,7 +132,7 @@ final class FullViewer: UIViewController {
         back.accessibilityIdentifier = "viewer-back"
         let site = UIButton.symbol("safari", label: "今のサイトを開く") { [weak self] in
             guard let self else { return }
-            leave(for: address)
+            Self.leave(for: address, browser: browser)
         }
         let copy = UIButton.symbol("doc.on.doc", label: "URLをコピー", size: 18) { [weak self] in
             guard let self else { return }
@@ -128,7 +146,7 @@ final class FullViewer: UIViewController {
             }
             return [back, find, copy, site]
         case .shot(let shot):
-            let send = UIButton.symbol("photo.badge.plus", label: "写真アプリに送る") { [weak self] in self?.askToSend(shot) }
+            let send = UIButton.symbol("photo.badge.plus", label: "写真アプリに送る") { [browser] in Self.askToSend(shot, browser: browser) }
             return [back, send, copy, site]
         }
     }
@@ -156,9 +174,8 @@ final class FullViewer: UIViewController {
     }
 
     /// Closes everything that is up and opens the address as it is today.
-    private func leave(for url: URL) {
-        let browser = browser
-        view.window?.rootViewController?.dismiss(animated: true) { browser.open(url) }
+    static func leave(for url: URL, browser: Browser) {
+        ground?.dismiss(animated: true) { browser.open(url) }
     }
 
     // MARK: The bars leave while reading on
@@ -191,15 +208,15 @@ final class FullViewer: UIViewController {
 
     // MARK: Pictures
 
-    private func askToSend(_ shot: WholeShot) {
-        guard browser.isLocked else { return send(shot) }
+    static func askToSend(_ shot: WholeShot, browser: Browser) {
+        guard browser.isLocked else { return send(shot, browser: browser) }
         let alert = UIAlertController(title: "アプリの外に出ます", message: "送ったあとは、このプロフィールの鍵では守られません。", preferredStyle: .alert)
         alert.addAction(UIAlertAction(title: "やめる", style: .cancel))
-        alert.addAction(UIAlertAction(title: "送る", style: .default) { [weak self] _ in self?.send(shot) })
-        present(alert, animated: true)
+        alert.addAction(UIAlertAction(title: "送る", style: .default) { _ in send(shot, browser: browser) })
+        front?.present(alert, animated: true)
     }
 
-    private func send(_ shot: WholeShot) {
+    private static func send(_ shot: WholeShot, browser: Browser) {
         let pictures = (0..<shot.parts).compactMap { browser.shots.vault.read(shot.name($0)) }, notices = browser.notices
         Task {
             guard [.authorized, .limited].contains(await PHPhotoLibrary.requestAuthorization(for: .addOnly)) else {
@@ -221,6 +238,8 @@ extension FullViewer: WKNavigationDelegate {
     static func reader(selectors: [String: [String]]) -> WKWebView {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .nonPersistent()
+        // Its scripts would bring back what was left out, such as questions about cookies.
+        configuration.defaultWebpagePreferences.allowsContentJavaScript = false
         // Parts taken away stay away here too.
         configuration.userContentController.addUserScript(WKUserScript(source: PageScript.hide(selectors), injectionTime: .atDocumentStart,
                                                                        forMainFrameOnly: false, in: .kami))
@@ -266,7 +285,7 @@ extension FullViewer: WKNavigationDelegate {
         let all = browser.kept.items.filter { Self.plain($0.url) == Self.plain(url) }, set = trail.last?.page.set
         if let kept = all.first(where: { $0.set != nil && $0.set == set }) ?? all.first {
             open(kept)
-        } else if ["http", "https"].contains(url.scheme ?? "") { leave(for: url) }
+        } else if ["http", "https"].contains(url.scheme ?? "") { Self.leave(for: url, browser: browser) }
     }
 }
 

@@ -147,9 +147,64 @@ enum PageScript {
     })();
     """
 
-    /// Pictures that wait to be scrolled to are asked for at once.
-    static let wakePictures = "for (const i of document.querySelectorAll('img[loading=lazy],iframe[loading=lazy]')) i.loading = 'eager'; 0"
-    static let picturesOnTheWay = "[...document.images].filter(i => (i.currentSrc || i.src) && !i.complete).length"
+    /// Follows the pictures of a page: which are still on their way, and which are only stand-ins for one that a script
+    /// of the page puts in later. `fill` puts it in where that script does not.
+    static let pictures = """
+    globalThis.__kamiPictures = (() => {
+      const names = ['data-src', 'data-original', 'data-lazy-src', 'data-lazy', 'data-original-src', 'data-actualsrc', 'data-hi-res-src', 'data-image', 'data-img', 'data-echo', 'data-url'];
+      const sets = ['data-srcset', 'data-lazy-srcset', 'data-original-set'], backs = ['data-bg', 'data-background-image', 'data-background', 'data-bg-src'];
+      const like = v => { v = (v || '').trim(); return v && v.length < 4000 && !/^(data|blob|javascript):|[\\s{}<>]/i.test(v) && (/^(https?:)?\\/\\/|^\\.{0,2}\\//i.test(v) || /\\.(jpe?g|png|webp|gif|avif|svg|bmp)([?#]|$)/i.test(v)) ? v : null; };
+      const full = v => { try { return v && new URL(v, document.baseURI).href; } catch { return null; } };
+      const last = v => like((v || '').trim().split(/,\\s+/).pop().trim().split(/\\s+/)[0]);
+      const wish = i => {
+        for (const n of names) { const v = like(i.getAttribute(n)); if (v) return full(v); }
+        for (const n of sets) { const v = last(i.getAttribute(n)); if (v) return full(v); }
+        const p = i.parentElement;
+        if (p && p.localName === 'picture') for (const s of p.querySelectorAll('source')) for (const n of sets) { const v = last(s.getAttribute(n)); if (v) return full(v); }
+        const no = i.nextElementSibling, m = no && no.localName === 'noscript' && no.textContent.match(/<img[^>]*?\\ssrc=["']([^"']+)/i);
+        return m ? full(like(m[1].replace(/&amp;/g, '&'))) : null;
+      };
+      const standIn = i => {
+        const u = i.currentSrc || i.src;
+        if (u && !u.startsWith('data:') && !(i.complete && i.naturalWidth <= 64)) return null;
+        const w = wish(i);
+        return w && w !== u ? w : null;
+      };
+      const late = i => ((i.currentSrc || i.src) && !i.complete) || standIn(i);
+      const near = e => { const r = e.getBoundingClientRect(); return r.bottom > -20 && r.top < innerHeight + 20; };
+      const shown = where => [...document.images].filter(i => i.getClientRects().length && (!where || near(i)));
+      const filled = new WeakSet();
+      return {
+        filled,
+        /// How many of those on the screen are not there yet.
+        here() {
+          for (const i of document.querySelectorAll('img[loading=lazy],iframe[loading=lazy]')) i.loading = 'eager';
+          return shown(true).filter(late).length;
+        },
+        left() { return shown(false).filter(late).length; },
+        /// Changes when the page has grown or has more pictures.
+        sign() { return document.images.length * 1000000 + Math.min(999999, document.documentElement.scrollHeight); },
+        fill(where) {
+          let count = 0;
+          for (const i of shown(where)) {
+            const w = standIn(i);
+            if (!w || filled.has(i)) continue;
+            filled.add(i); count++;
+            if (i.parentElement && i.parentElement.localName === 'picture') for (const s of i.parentElement.querySelectorAll('source')) s.remove();
+            i.removeAttribute('srcset'); i.removeAttribute('sizes');
+            i.src = w;
+            // Many stay unseen until the script of the page says so.
+            if (getComputedStyle(i).opacity === '0') i.style.setProperty('opacity', '1', 'important');
+          }
+          for (const n of backs) for (const e of document.querySelectorAll('[' + n + ']')) {
+            const v = full(like(e.getAttribute(n).replace(/^url\\(["']?|["']?\\)$/g, '')));
+            if (v && (!where || near(e)) && getComputedStyle(e).backgroundImage === 'none') { e.style.backgroundImage = `url("${v}")`; count++; }
+          }
+          return count;
+        },
+      };
+    })(); 0
+    """
 
     /// Makes the page stand on its own before it is kept: one address for each picture, whatever chose it.
     /// Gives back the addresses of everything it shows, and of the pictures that would be missed.
@@ -161,7 +216,7 @@ enum PageScript {
     for (const i of [...document.images]) {
       let u = i.currentSrc || i.src;
       if (!u) continue;
-      const shows = i.naturalWidth > 1 && i.getClientRects().length > 0;
+      const shows = i.getClientRects().length > 0 && (i.naturalWidth > 1 || !i.complete || (globalThis.__kamiPictures && __kamiPictures.filled.has(i)));
       if (u.startsWith('blob:')) try {
         const b = await (await fetch(u)).blob();
         if (b.size < 8e6) u = await new Promise((done, no) => { const r = new FileReader(); r.onload = () => done(r.result); r.onerror = no; r.readAsDataURL(b); });
@@ -193,19 +248,34 @@ enum PageScript {
     return { all: [...all], seen: [...seen] };
     """
 
-    /// Bars that stay while a page scrolls would be in every piece of a whole-page picture.
-    static let holdBars = """
+    /// Takes away the bars that stay while a page scrolls: menus, "open the app", questions about cookies.
+    /// `first`: at the top of the page, before anything is measured. Afterwards only those that come up on the way.
+    static func holdBars(first: Bool) -> String { """
     (() => {
-      const held = globalThis.__kamiHeld = [];
+      const held = globalThis.__kamiHeld = globalThis.__kamiHeld || [], first = \(first);
+      const set = (e, name, value) => { held.push([e, name, e.style.getPropertyValue(name), e.style.getPropertyPriority(name)]); e.style.setProperty(name, value, 'important'); };
+      const wide = innerWidth, tall = innerHeight, words = document.body.innerText.length;
       for (const e of document.querySelectorAll('body *')) {
-        const p = getComputedStyle(e).position;
-        if (p === 'fixed' || p === 'sticky') { held.push([e, e.style.getPropertyValue('visibility'), e.style.getPropertyPriority('visibility'), e.style.getPropertyValue('position'), e.style.getPropertyPriority('position')]);
-          if (p === 'fixed') e.style.setProperty('visibility', 'hidden', 'important'); else e.style.setProperty('position', 'static', 'important'); }
+        const s = getComputedStyle(e);
+        if (s.display === 'none' || (s.position !== 'fixed' && s.position !== 'sticky')) continue;
+        const r = e.getBoundingClientRect();
+        if (s.position === 'fixed') {
+          if (r.width > wide * 0.6 && r.height > tall * 0.6) {
+            // Some sites have the whole page in such a part, others the picture behind it.
+            const top = document.elementFromPoint(wide / 2, tall / 2);
+            if (e.innerText.length > words / 2 || !top || !e.contains(top)) continue;
+          }
+          set(e, 'display', 'none');
+        } else {
+          // The menu at the top goes. Headings that only stop there for a while stay, once, where they belong.
+          const menu = first && r.width > wide * 0.8 && r.height < tall * 0.35 && !e.closest('table') && (r.top + scrollY < 160 || (s.bottom !== 'auto' && s.top === 'auto'));
+          if (menu) set(e, 'display', 'none'); else set(e, 'position', 'static');
+        }
       }
     })();
-    """
+    """ }
     static let releaseBars = """
-    (() => { for (const [e, v, a, p, b] of globalThis.__kamiHeld || []) { e.style.setProperty('visibility', v, a); e.style.setProperty('position', p, b); } globalThis.__kamiHeld = null; })();
+    (() => { for (const [e, name, v, p] of (globalThis.__kamiHeld || []).reverse()) e.style.setProperty(name, v, p); globalThis.__kamiHeld = null; })();
     """
 
     /// The words of a page, piece by piece, for the translation.
