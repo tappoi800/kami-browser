@@ -59,6 +59,7 @@ jobs:
           xcrun simctl boot "$UDID"
 
       - name: Build
+        id: build
         run: |
           set -o pipefail
           xcodebuild build-for-testing -project Kami.xcodeproj -scheme Kami \
@@ -77,7 +78,7 @@ jobs:
             | grep -E "error: |failed|Executed|\*\* "
 
       - name: UI tests
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         env:
           ONLY: ${{ inputs.only }}
           TIMES: ${{ inputs.times || '1' }}
