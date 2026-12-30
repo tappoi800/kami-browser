@@ -33,6 +33,8 @@ private struct BookmarkFiles: ViewModifier {
     @State private var name = "ブックマーク"
     @State private var coming: Coming?
     @State private var message: String?
+    /// Those that came in without a picture.
+    @State private var lacking: [Bookmark] = []
 
     private struct Coming: Identifiable {
         let id = UUID()
@@ -63,8 +65,14 @@ private struct BookmarkFiles: ViewModifier {
                     coming = Coming(plan: try BookmarkPlan(Data(contentsOf: file)))
                 } catch { message = "読み込めませんでした。\n" + error.localizedDescription }
             }
-            .sheet(item: $coming) { coming in ImportView(plan: coming.plan) { message = $0 } }
-            .alert(message ?? "", isPresented: Binding(get: { message != nil }, set: { if !$0 { message = nil } })) { Button("OK") {} }
+            .sheet(item: $coming) { coming in ImportView(plan: coming.plan) {
+                lacking = browser.looks.isWorking ? [] : browser.looks.lacking(browser.library.bookmarks)
+                message = $0 + (lacking.isEmpty ? "" : "\n\nサムネがまだない\(lacking.count)件は、それぞれのサイトから取ってこられます。サイト側には、開いたときと同じような記録が残ります。")
+            } }
+            .alert(message ?? "", isPresented: Binding(get: { message != nil }, set: { if !$0 { message = nil } })) {
+                if !lacking.isEmpty { Button("サムネも取る") { browser.looks.fetch(lacking); lacking = [] } }
+                Button("OK") { lacking = [] }
+            }
     }
 }
 

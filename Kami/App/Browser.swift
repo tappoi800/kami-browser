@@ -60,6 +60,16 @@ final class Browser: ObservableObject {
         let pool = self.pool
         return SiteSearch(sites: sites) { pool.loosePage() }
     }()
+    /// Pictures of bookmarks that were never opened here.
+    private(set) lazy var looks = {
+        let looks = BookmarkLooks(pictures: pictures)
+        looks.changed = { [weak self] in self?.objectWillChange.send() }
+        looks.ended = { [weak self] in
+            self?.notices.send(Notice(text: $0))
+            self?.onSave()
+        }
+        return looks
+    }()
     /// What to go to on a page once it is there.
     private var goals: [UUID: (words: [String], line: String)] = [:]
 
@@ -111,6 +121,7 @@ final class Browser: ObservableObject {
     func shutDown() {
         saveNow()
         siteSearch.close()
+        looks.close()
         pool.closeAll()
         onSave = {}
         if isLocked { try? FileManager.default.removeItem(at: Self.passingFolder) }
@@ -477,10 +488,11 @@ final class Browser: ObservableObject {
     }
 
     private func fetchIcon(from places: [URL], for id: UUID) async {
-        for place in places where ["http", "https"].contains(place.scheme ?? "") {
-            guard let (data, response) = try? await URLSession.shared.data(from: place),
-                  (response as? HTTPURLResponse)?.statusCode == 200, data.count < 2_000_000,
-                  let image = UIImage(data: data), image.size.width >= 16 else { continue }
+        // Not the shared one: that leaves copies outside the profile's folder.
+        let session = BookmarkLooks.newSession()
+        defer { session.finishTasksAndInvalidate() }
+        for place in places {
+            guard let image = await BookmarkLooks.image(place, from: place, least: 16, most: 180, session) else { continue }
             pictures.save(image, as: Pictures.icon(id))
             objectWillChange.send()
             return
