@@ -44,6 +44,7 @@ final class BrowserViewController: UIViewController {
         }
         return backstage
     }()
+    private var hasLeft = false, hasLookedForRest = false
     /// UIKit does not hold on to it.
     private var sheetMaker: EdgeSheet.Maker?
 
@@ -132,6 +133,7 @@ final class BrowserViewController: UIViewController {
     func leave() {
         picker?.removeFromSuperview()
         work?.task.stop()
+        hasLeft = true
         backstage.stop()
         scrolling = nil
         bag = []
@@ -144,6 +146,7 @@ final class BrowserViewController: UIViewController {
         super.viewDidAppear(animated)
         if shownPage == nil { showCurrent() }
         askForWords()
+        finishKeeping()
     }
 
     /// The first time there is nothing to show: ask for words at once.
@@ -453,7 +456,7 @@ final class BrowserViewController: UIViewController {
         actions.keep = { [weak self] in self?.keepPages(group: false) }
         actions.shootSeen = { [weak self] in self?.photographSeen(page) }
         actions.keepSeen = { [weak self] in self?.keepSeen(page) }
-        actions.stopWork = { [weak self] in self?.backstage.stop() }
+        actions.stopWork = { [weak self] in self?.stopWork() }
         actions.keepGroup = { [weak self] in self?.keepPages(group: true) }
         actions.zoom = { page.webView.pageZoom = CGFloat($0) / 100 }
         actions.stopped = { [weak self] in self?.showStopped() }
@@ -554,7 +557,7 @@ extension BrowserViewController {
                         done: @escaping ([(page: Backstage.Page, error: Error)], Bool) -> Void) {
         let new = backstage.add(.init(name: name, pages: pages, takesFiles: files, each: each, done: done))
         guard new else { return browser.notices.send(.init(text: "今やっているところです")) }
-        browser.notices.send(.init(text: "裏で\(name)しています", action: "やめる") { [weak self] in self?.backstage.stop() })
+        browser.notices.send(.init(text: "裏で\(name)しています", action: "やめる") { [weak self] in self?.stopWork() })
     }
 
     private func photograph(_ page: WebTab) {
@@ -623,6 +626,17 @@ extension BrowserViewController {
         }
         guard !pages.isEmpty else { return }
         let set = group ? UUID() : nil, setName = group ? home.displayName : nil
+        let begin = { [weak self, pages] (open: [String]) in
+            var pages = pages
+            if let url = shown?.webView.url, let i = pages.firstIndex(where: { $0.url == url }) { pages[i].open = open }
+            self?.keepPages(pages, group: group, set: set, setName: setName, shown: shown)
+        }
+        guard let shown else { return begin([]) }
+        Task { begin(await WholePage.openParts(of: shown)) }
+    }
+
+    private func keepPages(_ pages: [Backstage.Page], group: Bool, set: UUID?, setName: String?, shown: WebTab?) {
+        let browser = browser
         var made: [KeptPage] = []
         behind(group ? "グループを保存" : "保存", pages, files: true, each: { page, work, from in
             made.append(try await Self.keep(page, work, browser, set: set, setName: setName, from: from))
@@ -661,10 +675,20 @@ extension BrowserViewController {
         guard !links.isEmpty else { return }
         let browser = browser, shelf = browser.kept
         var made: [KeptPage] = []
+        let note = Unfinished(root: root, links: links)
+        Unfinished.change(in: shelf.vault) { all in
+            if !all.contains(where: { $0.root == root && $0.links == links }) { all.append(note) }
+        }
         behind(links.count > 1 ? "\(links.count)件を保存" : "リンク先を保存", links.map { .init(url: $0.url, title: $0.title, mayMove: true) }, files: true, each: { page, work, from in
             let old = shelf.items.first { $0.parent == root && $0.leads(to: KeptPage.plain(from.url)) }
             made.append(try await Self.keep(page, work, browser, set: nil, setName: nil, from: from, parent: root, again: old))
+            Unfinished.change(in: shelf.vault) { all in
+                if let i = all.firstIndex(where: { $0.id == note.id }) { all[i].links.removeAll { $0.url == from.url } }
+            }
         }, done: { [weak self] failed, stopped in
+            // The profile closed: the rest is for the next time.
+            guard self?.hasLeft == false else { return }
+            Unfinished.change(in: shelf.vault) { $0.removeAll { $0.id == note.id } }
             // The page they belong to was deleted meanwhile.
             guard shelf.items.contains(where: { $0.id == root }) else { return }
             let missing = made.reduce(0) { $0 + ($1.missing ?? 0) }, lack = missing > 0 ? "。画像\(missing)枚は入りませんでした" : ""
@@ -677,6 +701,22 @@ extension BrowserViewController {
                 self?.keepLinks(failed.map { KeptLink(url: $0.page.url, title: $0.page.title) }, under: root)
             })
         })
+    }
+
+    /// Goes on with what was left when iOS ended the app.
+    private func finishKeeping() {
+        guard !hasLookedForRest else { return }
+        hasLookedForRest = true
+        let shelf = browser.kept, left = Unfinished.all(in: shelf.vault)
+        guard !left.isEmpty else { return }
+        Unfinished.change(in: shelf.vault) { $0 = [] }
+        for old in left where shelf.items.contains(where: { $0.id == old.root }) { keepLinks(old.links, under: old.root) }
+    }
+
+    /// Ended by the person, with all that waits.
+    private func stopWork() {
+        Unfinished.change(in: browser.kept.vault) { $0 = [] }
+        backstage.stop()
     }
 
     /// The page as it is today in the place of the one kept before. What was kept from its links stays.

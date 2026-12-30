@@ -6,7 +6,15 @@ import WebKit
 final class WholePage {
     enum Trouble: LocalizedError {
         case stopped, empty
-        var errorDescription: String? { self == .stopped ? "やめました" : "このページは保存できませんでした" }
+        /// The app was left, and iOS then draws and loads only in part.
+        case away
+        var errorDescription: String? {
+            switch self {
+            case .stopped: return "やめました"
+            case .empty: return "このページは保存できませんでした"
+            case .away: return "アプリを開いている間に、もう一度試してください"
+            }
+        }
     }
 
     /// Longer pages end here: about this many screens.
@@ -19,6 +27,10 @@ final class WholePage {
     private var stopped = false
     /// From 0 to 1.
     var progress: (Double) -> Void = { _ in }
+    /// Whether the person left the app since this began.
+    var wasAway: () -> Bool = { false }
+    /// The parts that the person had open in the same page, by the words of their headings.
+    var open: [String] = []
 
     init(_ page: WebTab) { self.page = page }
 
@@ -34,6 +46,21 @@ final class WholePage {
         await withCheckedContinuation { done in
             view.evaluateJavaScript(code, in: nil, in: .kami) { done.resume(returning: (try? $0.get()) as? Int ?? 0) }
         }
+    }
+
+    /// The headings of what is open on a page, of those that open and close.
+    static func openParts(of page: WebTab) async -> [String] {
+        await withCheckedContinuation { done in
+            page.webView.evaluateJavaScript(PageScript.folds + "\n__kamiFolds.open()", in: nil, in: .kami) { done.resume(returning: (try? $0.get()) as? [String] ?? []) }
+        }
+    }
+
+    /// Everything on the page came, and the view knows its length: neither is sure while nobody looks at the app.
+    private func isWhole() async -> Bool {
+        guard await number("__kamiPictures.left()") == 0 else { return false }
+        let long = await number("Math.round(document.documentElement.scrollHeight / innerWidth * 1000)")
+        let known = scroll.contentSize.height / max(1, view.bounds.width) * 1000
+        return long > 0 && abs(known - CGFloat(long)) < CGFloat(long) * 0.15
     }
 
     private func pause(_ seconds: Double) async throws {
@@ -128,6 +155,7 @@ final class WholePage {
                     try await pause(0.15)
                     await js(PageScript.holdBars(first: false))
                     try await pause(0.12)
+                    if wasAway() { throw Trouble.away }
                     if let piece = try await shot().cgImage {
                         // A canvas counts from its bottom.
                         let height = screen.height * fine
@@ -157,12 +185,18 @@ final class WholePage {
     /// The page as it is now, with its pictures and styles, in one piece, and how many pictures could not be had.
     func archive() async throws -> (data: Data, missing: Int) {
         try await working {
+            // What is folded away is part of the page: open, its pictures come like all others.
+            await js(PageScript.folds + "\n__kamiFolds.openAll()")
+            defer { view.evaluateJavaScript("__kamiFolds.back([])", in: nil, in: .kami) { _ in } }
             try await wakePictures(0.9)
+            var hasAll = true
+            if wasAway() { hasAll = await isWhole() }
             go(to: 0)
             try await pause(0.2)
             defer { view.evaluateJavaScript(PageScript.releaseBars, in: nil, in: .kami) { _ in } }
             await js(PageScript.holdBars(first: true))
             let found = await settled()
+            await js("__kamiFolds.back(\(PageScript.list(open)))")
             let raw: Data = try await withCheckedThrowingContinuation { done in
                 view.createWebArchiveData { done.resume(with: $0) }
             }
@@ -175,9 +209,10 @@ final class WholePage {
                 archive.add(await PartFetcher.fetch(lacking, page: url, agent: await agent(), cookies: cookies))
                 if stopped { throw Trouble.stopped }
             }
+            let there = archive.addresses, missing = found.seen.filter { !there.contains($0) }.count
+            if wasAway(), !hasAll || missing > 0 { throw Trouble.away }
             progress(1)
-            let there = archive.addresses
-            return (try archive.data(), found.seen.filter { !there.contains($0) }.count)
+            return (try archive.data(), missing)
         }
     }
 

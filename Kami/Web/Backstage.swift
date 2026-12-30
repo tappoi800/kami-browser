@@ -1,3 +1,4 @@
+import Combine
 import UIKit
 import WebKit
 
@@ -11,6 +12,8 @@ final class Backstage {
         var desktop = false
         /// Links may lead on to another address.
         var mayMove = false
+        /// What the person had open of its folded parts.
+        var open: [String] = []
     }
 
     struct Job {
@@ -45,12 +48,23 @@ final class Backstage {
     private var worker: Task<Void, Never>?
     private var current: (job: Job, at: Int, work: WholePage?)?
     private var stopped = false
+    /// The time after the person left the app was over: everything waits until they are back.
+    private var halted = false
+    private var halts = 0
+    /// The person left the app since the page being worked on was begun.
+    private var wasAway = false
+    private var spare: SpareTime?
+    private var long: LongWork?
+    private var bag: Set<AnyCancellable> = []
     /// From 0 to 1, or nothing when there is no work.
     var progress: (Double?) -> Void = { _ in }
 
     init(makePage: @escaping () -> WebTab, size: @escaping () -> CGSize) {
         self.makePage = makePage
         self.size = size
+        let center = NotificationCenter.default
+        center.publisher(for: UIApplication.didEnterBackgroundNotification).sink { [weak self] _ in self?.wasAway = true }.store(in: &bag)
+        center.publisher(for: UIApplication.willEnterForegroundNotification).sink { [weak self] _ in self?.back() }.store(in: &bag)
     }
 
     var isWorking: Bool { current != nil || !waiting.isEmpty }
@@ -60,6 +74,7 @@ final class Backstage {
         let same: (Job) -> Bool = { $0.name == job.name && $0.pages.map(\.url) == job.pages.map(\.url) }
         guard !waiting.contains(where: same), current.map({ same($0.job) }) != true else { return false }
         waiting.append(job)
+        if long?.isRunning != true { long = LongWork(title: job.name) { [weak self] in self?.timeIsOver() } }
         if worker == nil { worker = Task { [weak self] in await self?.run() } }
         return true
     }
@@ -70,28 +85,88 @@ final class Backstage {
         current?.work?.stop()
     }
 
+    private var isAway: Bool { UIApplication.shared.applicationState == .background }
+
+    /// One of the two that let the work go on behind has ended.
+    private func timeIsOver() {
+        guard isAway, spare == nil, long?.isRunning != true, current != nil else { return }
+        halted = true
+        halts += 1
+        current?.work?.stop()
+    }
+
+    private func holdOn() {
+        guard spare == nil else { return }
+        spare = SpareTime { [weak self] in
+            self?.spare = nil
+            self?.timeIsOver()
+        }
+    }
+
+    private func back() {
+        guard worker != nil else { return }
+        halted = false
+        holdOn()
+    }
+
+    /// Lets go of the time behind, until the person is back.
+    private func rest() async {
+        long?.finish(true)
+        long = nil
+        spare?.end()
+        spare = nil
+        while !stopped, isAway || halted { try? await Task.sleep(nanoseconds: 300_000_000) }
+        if !stopped { holdOn() }
+    }
+
     private func run() async {
-        // Goes on for a moment when the person leaves the app; after that iOS halts it until they are back.
-        let time = UIApplication.shared.beginBackgroundTask()
-        defer { UIApplication.shared.endBackgroundTask(time) }
+        holdOn()
         while !waiting.isEmpty {
             let job = waiting.removeFirst()
             stopped = false
             var failed: [(page: Page, error: Error)] = []
-            for (i, page) in job.pages.enumerated() where !stopped {
-                current = (job, i, nil)
-                progress(Double(i) / Double(job.pages.count))
+            // Later: those that only come whole while the app is open.
+            var left = job.pages, later: [Page] = [], ready = 0
+            while !stopped, !(left.isEmpty && later.isEmpty) {
+                if left.isEmpty || halted {
+                    await rest()
+                    if left.isEmpty { (left, later) = (later, []) }
+                    continue
+                }
+                let page = left.removeFirst()
+                current = (job, ready, nil)
+                tell(Double(ready) / Double(job.pages.count))
                 // One after the other and not in a rush: the site should not take it for an attack.
-                if i > 0 { try? await Task.sleep(nanoseconds: 600_000_000) }
-                do { try await work(on: page) } catch { if !stopped { failed.append((page, error)) } }
+                if ready > 0 { try? await Task.sleep(nanoseconds: 600_000_000) }
+                let before = halts
+                wasAway = isAway
+                do {
+                    try await work(on: page)
+                    ready += 1
+                } catch {
+                    if stopped { break }
+                    if halts != before { left.insert(page, at: 0) } else if case WholePage.Trouble.away = error { later.append(page) } else {
+                        failed.append((page, error))
+                        ready += 1
+                    }
+                }
             }
             current = nil
             job.done(failed, stopped)
         }
         progress(nil)
+        long?.finish(!stopped)
+        long = nil
+        spare?.end()
+        spare = nil
         window?.isHidden = true
         window = nil
         worker = nil
+    }
+
+    private func tell(_ part: Double) {
+        progress(part)
+        long?.tell(part)
     }
 
     private func work(on page: Page) async throws {
@@ -110,7 +185,7 @@ final class Backstage {
             tab.webView.frame = CGRect(origin: .zero, size: size())
             place.addSubview(tab.webView)
             tab.load(page.url)
-            guard await WholePage.ready(tab, unless: { [weak self] in self?.stopped != false }) else { throw stopped ? WholePage.Trouble.stopped : Trouble.unreachable }
+            guard await WholePage.ready(tab, unless: { [weak self] in self?.stopped != false || self?.halted == true }) else { throw stopped ? WholePage.Trouble.stopped : Trouble.unreachable }
             if tab.caught == nil {
                 guard let url = tab.webView.url else { throw Trouble.unreachable }
                 if page.mayMove, tab.status >= 400 { throw Trouble.unreachable }
@@ -120,10 +195,12 @@ final class Backstage {
                 }
             }
             let work = WholePage(tab)
+            work.open = page.open
+            work.wasAway = { [weak self] in self?.wasAway == true }
             current?.work = work
             work.progress = { [weak self] part in
                 guard let self, let current = self.current else { return }
-                progress((Double(current.at) + part) / Double(max(1, current.job.pages.count)))
+                tell((Double(current.at) + part) / Double(max(1, current.job.pages.count)))
             }
             let deaths = tab.deaths
             do {
@@ -131,7 +208,7 @@ final class Backstage {
                 return
             } catch {
                 // iOS ends pages when memory is short. Once more from the start.
-                if attempt == 0, !stopped, tab.deaths != deaths { continue }
+                if attempt == 0, !stopped, !halted, tab.deaths != deaths { continue }
                 throw error
             }
         }
