@@ -48,6 +48,11 @@
 	<string>Webサイトで音声を使うときに使います。</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>全体スクショやWebサイトの画像を、写真に保存するときに使います。</string>
+	<!-- Saving pages goes on after the person left the app (iOS 26). -->
+	<key>BGTaskSchedulerPermittedIdentifiers</key>
+	<array>
+		<string>$(PRODUCT_BUNDLE_IDENTIFIER).keep.*</string>
+	</array>
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>audio</string>

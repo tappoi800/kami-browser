@@ -36,9 +36,9 @@ final class CloudCopy {
     @MainActor
     func mirror(_ folder: URL, as id: String) {
         guard on else { return }
-        let task = UIApplication.shared.beginBackgroundTask()
+        let time = SpareTime()
         queue.async { [self] in
-            defer { DispatchQueue.main.async { UIApplication.shared.endBackgroundTask(task) } }
+            defer { DispatchQueue.main.async { time.end() } }
             guard let target = mine?.appendingPathComponent(id, isDirectory: true) else { return }
             try? files.createDirectory(at: target.appendingPathComponent("pictures"), withIntermediateDirectories: true)
             let pictures = ((try? files.contentsOfDirectory(atPath: folder.appendingPathComponent("pictures").path)) ?? [])

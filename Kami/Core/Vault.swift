@@ -159,9 +159,29 @@ struct KeptPage: Codable, Identifiable {
 }
 
 /// A link on a page.
-struct KeptLink: Equatable {
+struct KeptLink: Codable, Equatable {
     var url: URL
     var title: String
+}
+
+/// Links that are being kept, written down: iOS may end the app before all are done.
+struct Unfinished: Codable, Equatable, Identifiable {
+    var id = UUID()
+    var root: UUID
+    var links: [KeptLink]
+
+    private static let file = "unfinished.json"
+
+    static func all(in vault: Vault) -> [Unfinished] {
+        vault.read(file).flatMap { try? JSONDecoder().decode([Unfinished].self, from: $0) } ?? []
+    }
+
+    static func change(in vault: Vault, _ body: (inout [Unfinished]) -> Void) {
+        var all = all(in: vault)
+        body(&all)
+        all.removeAll { $0.links.isEmpty }
+        if all.isEmpty { vault.remove(file) } else if let data = try? JSONEncoder().encode(all) { try? vault.write(data, as: file) }
+    }
 }
 
 extension Array where Element == KeptPage {

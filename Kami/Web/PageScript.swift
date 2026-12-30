@@ -73,6 +73,8 @@ enum PageScript {
         (try? JSONEncoder().encode(value)).flatMap { String(data: $0, encoding: .utf8) } ?? "null"
     }
 
+    static func list(_ words: [String]) -> String { json(words) }
+
     /// Takes parts of pages away with a style sheet of its own, so a page's rules about scripts do not matter.
     static func hide(_ selectors: [String: [String]]) -> String {
         """
@@ -86,6 +88,118 @@ enum PageScript {
         })();
         """
     }
+
+    /// Parts of a page that open when their heading is pressed, such as the sections of Wikipedia. What is in them is
+    /// there all along and only hidden. Found by how they are built, so it works before and after the page's own scripts.
+    /// `openAll` and `back`: open while a page is saved, so that their pictures come. `tap`, `reveal`: in a kept page,
+    /// whose own scripts are off; the taps come from the app.
+    static let folds = """
+    globalThis.__kamiFolds = globalThis.__kamiFolds || (() => {
+      const changed = new WeakMap(), names = ['hidden', 'style', 'class', 'open', 'aria-expanded'];
+      let opened = [];
+      const flat = e => { const r = e.getClientRects(); return r.length > 0 && e.offsetHeight <= 1 && e.scrollHeight > e.offsetHeight + 4; };
+      const isOpen = ({ b, kind }) => kind === 'details' ? b.open : kind === 'table' ? !b.classList.contains('mw-collapsed')
+        : !b.hasAttribute('hidden') && getComputedStyle(b).display !== 'none' && !flat(b);
+      const pairs = () => {
+        const found = [], known = new Set();
+        const add = (c, b, kind) => { if (c && b && c !== b && !b.contains(c) && !known.has(b)) { known.add(b); found.push({ c, b, kind }); } };
+        const row = c => c.closest('.section-heading,.collapsible-heading') || c;
+        for (const b of document.querySelectorAll('details')) { const c = b.querySelector('summary'); if (c && !known.has(b)) { known.add(b); found.push({ c, b, kind: 'details' }); } }
+        for (const b of document.querySelectorAll('.mw-collapsible')) { const c = b.querySelector('.mw-collapsible-toggle'); if (c && !known.has(b)) { known.add(b); found.push({ c, b, kind: 'table' }); } }
+        for (const b of document.querySelectorAll('.collapsible-block')) { const c = b.previousElementSibling; if (c && c.matches('.section-heading,.collapsible-heading')) add(c, b); }
+        for (const c of document.querySelectorAll('[aria-expanded]')) {
+          if (c.localName === 'summary') continue;
+          const ids = (c.getAttribute('aria-controls') || '').split(/\\s+/).filter(Boolean).map(i => document.getElementById(i)).filter(Boolean);
+          if (ids.length) { for (const b of ids) add(row(c), b); continue; }
+          const b = c.nextElementSibling || (c.parentElement && c.parentElement.children.length === 1 ? c.parentElement.nextElementSibling : null);
+          if (b && (b.textContent.trim() || b.querySelector('img')) && (c.getAttribute('aria-expanded') === 'true' || !isOpen({ b }))) add(row(c), b);
+        }
+        for (const b of document.querySelectorAll('[hidden=until-found]')) add(b.previousElementSibling, b);
+        return found;
+      };
+      const undo = b => {
+        for (const [e, values] of (changed.get(b) || []).reverse()) names.forEach((n, i) => { if (values[i] === null) e.removeAttribute(n); else e.setAttribute(n, values[i]); });
+        changed.delete(b);
+      };
+      /// `live`: for good, with what the heading shows of it.
+      const set = (pair, on, live) => {
+        const { c, b, kind } = pair;
+        if (changed.has(b)) { undo(b); if (isOpen(pair) === on) return; }
+        const log = [], touch = e => { log.push([e, names.map(n => e.getAttribute(n))]); return e.style; };
+        changed.set(b, log);
+        touch(b);
+        if (kind === 'details') { b.open = on; return; }
+        const own = { TR: 'table-row', TBODY: 'table-row-group', TABLE: 'table', LI: 'list-item', SPAN: 'inline' }[b.tagName] || 'block';
+        if (kind === 'table') {
+          b.classList.toggle('mw-collapsed', !on);
+          const rows = b.tagName === 'TABLE' ? [...b.rows].filter(r => r.closest('table') === b && !r.contains(c)) : [...b.querySelectorAll('.mw-collapsible-content')].filter(e => e.closest('.mw-collapsible') === b);
+          for (const r of rows) touch(r).setProperty('display', on ? (r.tagName === 'TR' ? 'table-row' : 'block') : 'none', 'important');
+        } else if (on) {
+          b.removeAttribute('hidden');
+          if (b.matches('.collapsible-block')) b.classList.add('open-block');
+          if (getComputedStyle(b).display === 'none') b.style.setProperty('display', own, 'important');
+          if (flat(b)) for (const [n, v] of [['height', 'auto'], ['max-height', 'none'], ['overflow', 'visible']]) b.style.setProperty(n, v, 'important');
+          const s = getComputedStyle(b);
+          if (s.visibility === 'hidden') b.style.setProperty('visibility', 'visible', 'important');
+          if (s.opacity === '0') b.style.setProperty('opacity', '1', 'important');
+        } else b.style.setProperty('display', 'none', 'important');
+        if (!live) return;
+        for (const e of [c, ...c.querySelectorAll('[aria-expanded]')]) if (e.hasAttribute('aria-expanded')) { touch(e); e.setAttribute('aria-expanded', on); }
+        if (c.matches('.section-heading,.collapsible-heading')) { touch(c); c.classList.toggle('open-block', on); }
+        const sign = c.querySelector('.indicator');
+        if (sign) touch(sign).setProperty('transform', on ? 'rotate(180deg)' : 'none', 'important');
+      };
+      /// By their words, so that they are found again in the same page opened a second time.
+      const named = () => {
+        const count = {};
+        return pairs().map(p => { const t = p.c.textContent.trim().replace(/\\s+/g, ' ').slice(0, 60); count[t] = (count[t] || 0) + 1; return [t + '#' + count[t], p]; });
+      };
+      const menu = 'nav,header,dialog,[role=navigation],[role=menu],[role=menubar],[role=dialog],[role=listbox],[role=tablist]';
+      return {
+        open() { return named().filter(([, p]) => isOpen(p)).map(([n]) => n); },
+        openAll() {
+          // Again for those that lie in others.
+          for (let round = 0; round < 3; round++) {
+            const shut = pairs().filter(p => !isOpen(p) && !changed.has(p.b) && !p.c.closest(menu) && !p.b.closest(menu) && !['true', 'menu', 'listbox', 'dialog'].includes(p.c.getAttribute('aria-haspopup'))
+              && !['fixed', 'absolute'].includes(getComputedStyle(p.b).position));
+            if (!shut.length) break;
+            for (const p of shut) { set(p, true, false); opened.push(p.b); }
+          }
+          return opened.length;
+        },
+        /// As they were, but with those open that the person had open.
+        back(open) {
+          for (const b of opened.reverse()) undo(b);
+          opened = [];
+          const want = new Set(open);
+          if (want.size) for (const [n, p] of named()) if (want.has(n) && !isOpen(p)) set(p, true, true);
+          return 0;
+        },
+        /// Both in parts of the width of the view.
+        tap(x, y) {
+          const e = document.elementFromPoint(x * visualViewport.width + visualViewport.offsetLeft, y * visualViewport.width + visualViewport.offsetTop);
+          if (!e || e.closest('summary,input,select,textarea,label')) return false;
+          const link = e.closest('a[href]'), button = e.closest('button');
+          const at = pairs().filter(p => p.kind !== 'details' && p.c.contains(e)).sort((a, b) => a.c.contains(b.c) ? 1 : -1)[0];
+          if (!at) return false;
+          if (link && !(/^(#|javascript:)/.test(link.getAttribute('href')) && link.contains(at.c))) return false;
+          if (button && !button.contains(at.c) && !button.hasAttribute('aria-expanded')) return false;
+          set(at, !isOpen(at), true);
+          return true;
+        },
+        /// Opens what a place on the page lies in, and goes there.
+        reveal(id) {
+          let e = document.getElementById(id);
+          if (!e) try { e = document.getElementById(decodeURIComponent(id)); } catch {}
+          if (!e) return false;
+          const shut = pairs().filter(p => p.b.contains(e) && !isOpen(p));
+          for (const p of shut) set(p, true, true);
+          if (shut.length) e.scrollIntoView();
+          return shut.length > 0;
+        },
+      };
+    })(); 0
+    """
 
     /// The links of a kept page. Works without the page's own scripts; taps are not listened to here.
     /// `show` marks those that are kept, and, while choosing, those that can be and those that are chosen.

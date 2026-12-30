@@ -3,18 +3,17 @@ name: Build and test
 # Builds the app for the iPhone simulator, runs the tests that are asked for, and keeps the screenshots
 # the UI tests take. No secrets.
 #
-# What has passed is not run again. A pull request runs the unit tests, and only those UI tests that the last
-# commit names, for what it changed:   UI-Tests: testSettings testTwoPages
-# A line   Unit-Tests: PageWorkTests/testAWordFileIsRead   leaves out the other unit tests; "none" all of them.
-# Everything: started by hand with nothing named. What lands on main was tested in its pull request.
+# Only when started by hand: the owner tries new versions on the iPhone, and the upload shows whether the app builds.
+# Meant for changes that could lose or lock what is stored. Name what is needed; nothing named runs everything.
 
 on:
-  pull_request:
-    branches: [main]
   workflow_dispatch:
     inputs:
       only:
         description: "UI tests to run, by name with spaces between (empty: everything)"
+        default: ""
+      units:
+        description: "Unit tests to run, such as VaultTests (empty: all, or none when UI tests are named)"
         default: ""
       times:
         description: "How often to run each of them"
@@ -36,22 +35,15 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
-          fetch-depth: 2
 
       - name: Which tests
         env:
-          ONLY: ${{ inputs.only }}
-          HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+          UI: ${{ inputs.only }}
+          UNIT: ${{ inputs.units }}
         run: |
-          UNIT=all
-          if [ -n "$ONLY" ]; then UI=$ONLY; UNIT=none
-          elif [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then UI=all
-          else
-            UI=$(git log -1 --format='%(trailers:key=UI-Tests,valueonly,separator=%x20)' "$HEAD")
-            UNIT=$(git log -1 --format='%(trailers:key=Unit-Tests,valueonly,separator=%x20)' "$HEAD")
-          fi
-          # Names only: the message of a commit does not get to run anything.
-          { echo "UI=$(tr -cd 'A-Za-z0-9_/ ' <<< "${UI:-none}")"; echo "UNIT=$(tr -cd 'A-Za-z0-9_/ ' <<< "${UNIT:-all}")"; } | tee -a "$GITHUB_ENV"
+          if [ -z "$UI$UNIT" ]; then UI=all; UNIT=all; fi
+          # Names only: what was typed in does not get to run anything.
+          { echo "UI=$(tr -cd 'A-Za-z0-9_/ ' <<< "${UI:-none}")"; echo "UNIT=$(tr -cd 'A-Za-z0-9_/ ' <<< "${UNIT:-none}")"; } | tee -a "$GITHUB_ENV"
 
       - name: Set up Xcode
         uses: maxim-lobanov/setup-xcode@v1

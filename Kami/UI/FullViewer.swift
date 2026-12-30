@@ -344,6 +344,12 @@ extension FullViewer: WKNavigationDelegate {
         let view = Self.reader(selectors: browser.rules.selectors)
         view.navigationDelegate = self
         view.uiDelegate = self
+        if page.form == nil {
+            let tap = UITapGestureRecognizer(target: self, action: #selector(tapped))
+            tap.cancelsTouchesInView = false
+            tap.delegate = self
+            view.addGestureRecognizer(tap)
+        }
         view.pageZoom = CGFloat(browser.settings.zoom) / 100
         leaf.view = view
         stage.pin(view)
@@ -402,6 +408,20 @@ extension FullViewer: WKNavigationDelegate {
             setSlim(false)
         }
         markLinks()
+    }
+
+    // MARK: Parts that open and close, without the page's own scripts
+
+    @objc private func tapped(_ tap: UITapGestureRecognizer) {
+        guard let web = trail.last?.web, tap.view === web, web.bounds.width > 0 else { return }
+        let at = tap.location(in: web)
+        web.evaluateJavaScript(PageScript.folds + "\n__kamiFolds.tap(\(at.x / web.bounds.width), \(at.y / web.bounds.width))", in: nil, in: .kami) { _ in }
+    }
+
+    /// A note at the end of an article may lie in a part that is closed.
+    private func reveal(_ place: String, in web: WKWebView) {
+        guard let data = try? JSONEncoder().encode([place]), let words = String(data: data, encoding: .utf8) else { return }
+        web.evaluateJavaScript(PageScript.folds + "\n__kamiFolds.reveal(\(words)[0])", in: nil, in: .kami) { _ in }
     }
 
     // MARK: Links that are kept too
@@ -565,13 +585,21 @@ extension FullViewer: WKNavigationDelegate {
         preferences.allowsContentJavaScript = trail.contains { $0.view === webView && $0.file != nil }
         guard action.navigationType == .linkActivated, let url = action.request.url else { return decisionHandler(.allow, preferences) }
         // A place on the same page.
-        if url.fragment != nil, KeptPage.plain(url) == webView.url.map(KeptPage.plain) { return decisionHandler(.allow, preferences) }
+        if let place = url.fragment, KeptPage.plain(url) == webView.url.map(KeptPage.plain) {
+            decisionHandler(.allow, preferences)
+            return reveal(place, in: webView)
+        }
         decisionHandler(.cancel, preferences)
         if choice != nil { return toggle(url) }
         if let kept = browser.kept.items.leading(to: url, from: trail.last?.page) {
             open(kept)
         } else if ["http", "https"].contains(url.scheme ?? "") { Self.leave(for: url, browser: browser) }
     }
+}
+
+extension FullViewer: UIGestureRecognizerDelegate {
+    /// Beside the page's own: links and scrolling stay as they are.
+    func gestureRecognizer(_ gesture: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { gesture is UITapGestureRecognizer }
 }
 
 extension FullViewer: WKUIDelegate {
