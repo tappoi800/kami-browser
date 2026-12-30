@@ -48,6 +48,12 @@ final class WebTab: NSObject {
     var downloadFolder = Browser.openDownloads
     /// How often iOS ended the page to free memory.
     private(set) var deaths = 0
+    /// iOS ended it while nobody saw it: it loads again when it is next shown.
+    private(set) var isGone = false
+    /// It was on the screen once.
+    var wasSeen = false
+    /// Set while it loads behind the others, for when iOS ends it there.
+    var onEnd = {}
     /// The page shows its translation.
     var isTranslated = false
 
@@ -270,6 +276,15 @@ extension WebTab: WKNavigationDelegate {
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         deaths += 1
+        // Out of sight a page is not brought back at once: memory is short, and the next would have to go for it.
+        let end = onEnd
+        end()
+        if webView.window == nil { isGone = true } else { webView.reload() }
+    }
+
+    func comeBack() {
+        guard isGone else { return }
+        isGone = false
         webView.reload()
     }
 

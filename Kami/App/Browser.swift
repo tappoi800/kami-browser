@@ -99,6 +99,14 @@ final class Browser: ObservableObject {
         kept = Shelf(vault.inside("kept"))
         downloads = Shelf(vault.inside("downloads"))
         pool.rules = rules
+        pool.behind.done = { [weak self] page, close in
+            guard let self, page.failure == nil else { return close() }
+            // The tab list shows what it looks like, though it was never on screen.
+            takePicture(of: page) { [weak self] in
+                close()
+                self?.trim()
+            }
+        }
         sweep()
     }
 
@@ -342,7 +350,9 @@ final class Browser: ObservableObject {
         change { id = $0.openFrom(parent, url) }
         prepare(id)
         guard let id, let tab = session.tab(id) else { return }
-        _ = pool.page(for: tab)
+        let page = pool.page(for: tab)
+        page.webView.pageZoom = CGFloat(settings.zoom) / 100
+        pool.behind.take(page)
         trim()
         notices.send(Notice(text: "裏で開きました", action: "見る") { [weak self] in self?.select(id) })
     }
