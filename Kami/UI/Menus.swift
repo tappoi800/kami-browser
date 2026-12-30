@@ -314,7 +314,7 @@ struct BookmarkFile: FileDocument {
 /// …: the page on screen.
 struct PageMenu: View {
     struct Actions {
-        var find = {}, reload = {}, forward = {}, copy = {}, app = {}, desktop = {}, stopped = {}
+        var find = {}, findInSite = {}, reload = {}, forward = {}, copy = {}, app = {}, desktop = {}, stopped = {}
         var translate = {}, hide = {}, shoot = {}, keep = {}, keepGroup = {}
         var shootSeen = {}, keepSeen = {}, stopWork = {}
         var zoom: (Int) -> Void = { _ in }
@@ -341,6 +341,7 @@ struct PageMenu: View {
                 Text(title.isEmpty ? "このページ" : title).font(.headline).lineLimit(1)
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 8) {
                     tile("ページ内検索", "magnifyingglass", actions.find)
+                    tile("サイト内を探す", "doc.text.magnifyingglass", actions.findInSite)
                     tile("再読み込み", "arrow.clockwise", actions.reload)
                     tile("進む", "chevron.right", actions.forward).disabled(!canGoForward)
                     tile("URLをコピー", "doc.on.doc", actions.copy)

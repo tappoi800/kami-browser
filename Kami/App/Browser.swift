@@ -55,6 +55,14 @@ final class Browser: ObservableObject {
         var run: (() -> Void)?
     }
 
+    /// Words on the pages of the site on screen.
+    private(set) lazy var siteSearch = {
+        let pool = self.pool
+        return SiteSearch(sites: sites) { pool.loosePage() }
+    }()
+    /// What to go to on a page once it is there.
+    private var goals: [UUID: (words: [String], line: String)] = [:]
+
     let vault: Vault
     private let sites: WKWebsiteDataStore
     private var pending: [String: DispatchWorkItem] = [:]
@@ -102,6 +110,7 @@ final class Browser: ObservableObject {
     /// The profile closes: everything written, no page left alive.
     func shutDown() {
         saveNow()
+        siteSearch.close()
         pool.closeAll()
         onSave = {}
         if isLocked { try? FileManager.default.removeItem(at: Self.passingFolder) }
@@ -252,6 +261,9 @@ final class Browser: ObservableObject {
     func pageFinished(_ page: WebTab) {
         guard let url = page.webView.url else { return }
         changeHistory { $0.add(url: url, title: page.webView.title ?? "") }
+        if let goal = goals.removeValue(forKey: page.id) {
+            page.webView.evaluateJavaScript(PageScript.show(goal.words, line: goal.line), in: nil, in: .kami) { _ in }
+        }
     }
 
     /// What is seen of the page: without the parts under the bars.
@@ -335,6 +347,21 @@ final class Browser: ObservableObject {
         let page = WebTab(id: id, configuration: configuration)
         pool.adopt(page)
         return page
+    }
+
+    /// A page that the search inside the site found: born from the page on screen, with the words coloured.
+    func open(_ hit: SiteText.Hit, words: [String]) {
+        let line = hit.lines.first ?? ""
+        if let page = pool.existing(session.currentID), let url = page.webView.url, SiteCrawl.key(url) == hit.id {
+            page.webView.evaluateJavaScript(PageScript.show(words, line: line), in: nil, in: .kami) { _ in }
+            return
+        }
+        var id: UUID?
+        change { id = $0.openFrom($0.currentID, hit.url) }
+        prepare(id)
+        guard let id else { return }
+        goals[id] = (words, line)
+        select(id)
     }
 
     func trim() { pool.trim(keeping: Set([session.currentID] + (split?.both ?? []))) }
