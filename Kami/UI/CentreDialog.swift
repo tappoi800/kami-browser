@@ -1,8 +1,10 @@
 import SwiftUI
 import UIKit
 
-/// A card in the middle of the screen. Pressing beside it or pulling it down closes it.
+/// A card in the middle of the screen. Pressing beside it closes it, and pulling it down where `pulls` allows that:
+/// not where a long list in it is scrolled the same way.
 struct CentreDialog<Content: View>: View {
+    var pulls = true
     var close: () -> Void
     @ViewBuilder var content: () -> Content
     @GestureState private var pulled: CGFloat = 0
@@ -11,7 +13,7 @@ struct CentreDialog<Content: View>: View {
         ZStack {
             Color.black.opacity(0.42).ignoresSafeArea().onTapGesture(perform: close).accessibilityHidden(true)
             VStack(spacing: 0) {
-                Capsule().fill(.secondary.opacity(0.5)).frame(width: 36, height: 4).padding(.top, 7)
+                if pulls { Capsule().fill(.secondary.opacity(0.5)).frame(width: 36, height: 4).padding(.top, 7) }
                 content()
             }
             .background(Color.page, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
@@ -21,7 +23,7 @@ struct CentreDialog<Content: View>: View {
             .animation(.easeOut(duration: 0.18), value: pulled == 0)
             .simultaneousGesture(DragGesture(minimumDistance: 12, coordinateSpace: .global)
                 .updating($pulled) { value, state, _ in state = max(0, value.translation.height) }
-                .onEnded { if $0.translation.height > 110 || $0.predictedEndTranslation.height > 260 { close() } })
+                .onEnded { if $0.translation.height > 110 || $0.predictedEndTranslation.height > 260 { close() } }, including: pulls ? .all : .subviews)
         }
         .accessibilityAddTraits(.isModal)
         .accessibilityAction(.escape, close)
@@ -31,7 +33,7 @@ struct CentreDialog<Content: View>: View {
 extension CentreDialog where Content == AnyView {
     /// Shows a card over whatever is on screen. `after` runs once it has closed, however it was closed.
     @MainActor
-    static func show<V: View>(_ view: V, browser: Browser, after: @escaping () -> Void = {}) {
+    static func show<V: View>(_ view: V, pulls: Bool = true, browser: Browser, after: @escaping () -> Void = {}) {
         guard let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first,
               var top = scene.ownWindow?.rootViewController else { return }
         while let next = top.presentedViewController, !next.isBeingDismissed { top = next }
@@ -43,7 +45,7 @@ extension CentreDialog where Content == AnyView {
             shown?.dismiss(animated: true, completion: after)
         }
         let content = AnyView(view.environmentObject(browser).environment(\.closeDialog, close))
-        let host = UIHostingController(rootView: CentreDialog(close: close) { content })
+        let host = UIHostingController(rootView: CentreDialog(pulls: pulls, close: close) { content })
         host.view.backgroundColor = .clear
         host.modalPresentationStyle = .overFullScreen
         host.modalTransitionStyle = .crossDissolve
