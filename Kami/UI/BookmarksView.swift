@@ -139,9 +139,9 @@ struct FolderView: View {
                     }
                     Button(browser.settings.bookmarkCards ? "リスト表示" : "カード表示",
                            systemImage: browser.settings.bookmarkCards ? "list.bullet" : "square.grid.2x2") { browser.settings.bookmarkCards.toggle() }
-                    Button("サムネをまとめて取る", systemImage: "photo.on.rectangle") {
+                    Button("アイコンとサムネを取る", systemImage: "photo.on.rectangle") {
                         lacking = browser.looks.lacking(browser.library.everything(in: id))
-                        if lacking.isEmpty { browser.notices.send(.init(text: "サムネはもうそろっています")) }
+                        if lacking.isEmpty { browser.notices.send(.init(text: "アイコンはもうそろっています")) }
                     }
                     .disabled(browser.looks.isWorking)
                     Divider()
@@ -196,7 +196,8 @@ struct FolderView: View {
                             let on = chosen.contains(mark.id)
                             Image(systemName: on ? "checkmark.circle.fill" : "circle").foregroundStyle(on ? Color.accent : .secondary).font(.system(size: 20))
                         }
-                        look(mark)
+                        // The icon alone, never the picture of the page: that is for the cards.
+                        SiteIcon(image: browser.pictures.image(Pictures.icon(mark.id)), title: mark.title, size: 36)
                         VStack(alignment: .leading, spacing: 2) {
                             Text(mark.title).font(.subheadline.weight(.medium)).lineLimit(1)
                             let more = [ways[mark.id] ?? "", isSearching ? "" : mark.note].filter { !$0.isEmpty }.joined(separator: "、")
@@ -218,16 +219,6 @@ struct FolderView: View {
 
     /// Many rows on one screen, with some air between them.
     private static let slim = EdgeInsets(top: 9, leading: 16, bottom: 9, trailing: 16)
-
-    /// The page's own picture tells pages of one site apart; its icon does not.
-    @ViewBuilder private func look(_ mark: Bookmark) -> some View {
-        if let image = browser.pictures.image(Pictures.bookmark(mark.id)) {
-            Thumbnail(image: image, title: mark.title).frame(width: 36, height: 36)
-                .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous)).accessibilityHidden(true)
-        } else {
-            SiteIcon(image: browser.pictures.image(Pictures.icon(mark.id)), title: mark.title, size: 36)
-        }
-    }
 
     private func cards(_ folders: [Folder], _ marks: [Bookmark]) -> some View {
         ScrollView {
@@ -383,7 +374,7 @@ private struct LooksQuestion: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .confirmationDialog("\(lacking.count)件のサムネを取りますか？", isPresented: Binding(get: { !lacking.isEmpty }, set: { if !$0 { lacking = [] } }),
+            .confirmationDialog("\(lacking.count)件のアイコンとサムネを取りますか？", isPresented: Binding(get: { !lacking.isEmpty }, set: { if !$0 { lacking = [] } }),
                                 titleVisibility: .visible, presenting: lacking) { wanted in
                 Button("取る") { browser.looks.fetch(wanted) }
             } message: { _ in Text("それぞれのサイトから取ってきます。サイト側には、開いたときと同じような記録が残ります。") }
@@ -398,7 +389,7 @@ private struct LooksBar: View {
         if let now = looks.progress {
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 5) {
-                    Text("サムネを取っています（\(now.done) / \(now.all)）").font(.footnote.weight(.medium)).monospacedDigit()
+                    Text("アイコンとサムネを取っています（\(now.done) / \(now.all)）").font(.footnote.weight(.medium)).monospacedDigit()
                     ProgressView(value: Double(min(now.done, now.all)), total: Double(max(now.all, 1)))
                 }
                 Button("やめる") { looks.stop() }.font(.footnote.weight(.semibold))

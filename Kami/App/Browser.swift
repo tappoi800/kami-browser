@@ -276,7 +276,8 @@ final class Browser: ObservableObject {
         guard let url = page.webView.url else { return }
         changeHistory { $0.add(url: url, title: page.webView.title ?? "") }
         // One that came from a file has no picture yet: it gets its look when it is first opened.
-        if page.id == session.currentID, let mark = library.bookmark(for: url), !pictures.holds(Pictures.bookmark(mark.id)) { keepLook(of: page, for: mark.id) }
+        if page.id == session.currentID, let mark = library.bookmark(for: url),
+           !pictures.holds(Pictures.bookmark(mark.id)) || !pictures.holds(Pictures.icon(mark.id)) { keepLook(of: page, for: mark.id) }
         if let goal = goals.removeValue(forKey: page.id) {
             page.webView.evaluateJavaScript(PageScript.show(goal.words, line: goal.line), in: nil, in: .kami) { _ in }
         }
@@ -500,9 +501,12 @@ final class Browser: ObservableObject {
 
     /// Picture, icon and description as they are now. They are never fetched again.
     private func keepLook(of page: WebTab, for id: UUID) {
-        page.webView.takeSnapshot(with: Self.look(at: page.webView)) { [weak self] image, _ in
-            MainActor.assumeIsolated {
-                if let image { self?.pictures.save(image, as: Pictures.bookmark(id)); self?.objectWillChange.send() }
+        // What is there stays: a page may be here only for its icon.
+        if !pictures.holds(Pictures.bookmark(id)) {
+            page.webView.takeSnapshot(with: Self.look(at: page.webView)) { [weak self] image, _ in
+                MainActor.assumeIsolated {
+                    if let image { self?.pictures.save(image, as: Pictures.bookmark(id)); self?.objectWillChange.send() }
+                }
             }
         }
         page.webView.evaluateJavaScript(PageScript.details, in: nil, in: .kami) { [weak self] result in

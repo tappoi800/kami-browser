@@ -67,10 +67,10 @@ private struct BookmarkFiles: ViewModifier {
             }
             .sheet(item: $coming) { coming in ImportView(plan: coming.plan) {
                 lacking = browser.looks.isWorking ? [] : browser.looks.lacking(browser.library.bookmarks)
-                message = $0 + (lacking.isEmpty ? "" : "\n\nサムネがまだない\(lacking.count)件は、それぞれのサイトから取ってこられます。サイト側には、開いたときと同じような記録が残ります。")
+                message = $0 + (lacking.isEmpty ? "" : "\n\nアイコンがまだない\(lacking.count)件は、サムネと一緒に、それぞれのサイトから取ってこられます。サイト側には、開いたときと同じような記録が残ります。")
             } }
             .alert(message ?? "", isPresented: Binding(get: { message != nil }, set: { if !$0 { message = nil } })) {
-                if !lacking.isEmpty { Button("サムネも取る") { browser.looks.fetch(lacking); lacking = [] } }
+                if !lacking.isEmpty { Button("アイコンも取る") { browser.looks.fetch(lacking); lacking = [] } }
                 Button("OK") { lacking = [] }
             }
     }

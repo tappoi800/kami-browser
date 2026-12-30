@@ -29,7 +29,7 @@ final class BookmarkLooks: ObservableObject {
     var isWorking: Bool { worker != nil }
 
     func lacking(_ marks: [Bookmark]) -> [Bookmark] {
-        marks.filter { !pictures.holds(Pictures.bookmark($0.id)) && !pictures.holds(Pictures.icon($0.id)) }
+        marks.filter { !pictures.holds(Pictures.icon($0.id)) }
     }
 
     func fetch(_ marks: [Bookmark]) {
@@ -48,7 +48,7 @@ final class BookmarkLooks: ObservableObject {
             guard !Task.isCancelled, let self else { return }
             finish()
             if isOffline { return ended("通信がつながらないので止めました。取れたのは\(got)件です") }
-            ended(missed == 0 ? "サムネを\(got)件取りました" : "サムネを\(got)件取りました。\(missed)件は取れませんでした")
+            ended(missed == 0 ? "アイコンを\(got)件取りました" : "アイコンを\(got)件取りました。\(missed)件は取れませんでした")
         }
     }
 
@@ -56,7 +56,7 @@ final class BookmarkLooks: ObservableObject {
     func stop() {
         guard isWorking else { return }
         finish()
-        ended("サムネを取るのをやめました。取れたのは\(got)件です")
+        ended("アイコンを取るのをやめました。取れたのは\(got)件です")
     }
 
     /// The profile closes.
@@ -100,9 +100,10 @@ final class BookmarkLooks: ObservableObject {
         do {
             let found = try await Self.look(at: mark.url, session)
             guard !Task.isCancelled else { return }
-            if let image = found.picture { pictures.save(image, as: Pictures.bookmark(mark.id)) }
+            // A picture that is there stays as it is.
+            if let image = found.picture, !pictures.holds(Pictures.bookmark(mark.id)) { pictures.save(image, as: Pictures.bookmark(mark.id)) }
             if let icon = found.icon { pictures.save(icon, as: Pictures.icon(mark.id)) }
-            count(found.picture != nil || found.icon != nil)
+            count(found.icon != nil)
         } catch {
             guard !Task.isCancelled else { return }
             if case Trouble.busy = error { return count(false, 1 + line.drop(host)) }
