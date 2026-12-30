@@ -430,6 +430,7 @@ final class BrowserViewController: UIViewController {
         guard let page = shownPage else { return }
         var actions = PageMenu.Actions()
         actions.find = { page.webView.findInteraction?.presentFindNavigator(showingReplace: false) }
+        actions.findInSite = { [weak self] in self?.showSiteSearch(page) }
         actions.reload = { page.webView.reload() }
         actions.forward = { page.webView.goForward() }
         actions.copy = { [weak self] in
@@ -463,6 +464,21 @@ final class BrowserViewController: UIViewController {
         present(PageMenu(title: page.webView.title ?? "", canGoForward: page.webView.canGoForward,
                          stopped: page.stopped.count, isTranslated: page.isTranslated, isWorking: backstage.isWorking,
                          url: page.webView.url, actions: actions), height: { max(500, $0 * 0.62) })
+    }
+
+    private func showSiteSearch(_ page: WebTab) {
+        let search = browser.siteSearch
+        search.ended = { [weak self, weak search, weak page] in
+            guard let self, let search else { return }
+            let count = search.hits.count
+            browser.notices.send(.init(text: count == 0 ? "サイト内の検索: まだ見つかっていません" : "サイト内の検索: \(count)件見つかりました", action: "見る") { [weak self] in
+                guard let self else { return }
+                // From the page it began on, or from another one of the same site.
+                if let now = shownPage, search.covers(now.webView.url) { return showSiteSearch(now) }
+                if let page, page.webView.url != nil { showSiteSearch(page) }
+            })
+        }
+        present(SiteSearchView(search: search, page: page))
     }
 
     private func bookmarkPage() {

@@ -432,6 +432,138 @@ enum PageScript {
     (() => { for (const [e, name, v, p] of (globalThis.__kamiHeld || []).reverse()) e.style.setProperty(name, v, p); globalThis.__kamiHeld = null; })();
     """
 
+    /// Text and links of a page, for the search inside a site. `read` takes a document, `parse` the bytes of one:
+    /// a parsed document runs nothing and loads nothing.
+    static let read = #"""
+    globalThis.__kamiRead ||= (() => {
+      const none = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE', 'SVG', 'TEXTAREA', 'SELECT', 'IFRAME', 'OBJECT', 'HEAD', 'MATH', 'CANVAS', 'VIDEO', 'AUDIO']);
+      const inline = new Set(['A', 'ABBR', 'B', 'BDI', 'BDO', 'CITE', 'CODE', 'DATA', 'DEL', 'DFN', 'EM', 'FONT', 'I', 'INS', 'KBD', 'LABEL', 'MARK', 'Q', 'RB', 'RUBY',
+        'S', 'SAMP', 'SMALL', 'SPAN', 'STRONG', 'SUB', 'SUP', 'TIME', 'TT', 'U', 'VAR', 'WBR', 'IMG', 'PICTURE']);
+      const read = (doc, address) => {
+        const lines = [];
+        let line = '', size = 0;
+        const end = () => {
+          const text = line.replace(/\s+/g, ' ').trim();
+          if (text) { lines.push(text); size += text.length; }
+          line = '';
+        };
+        const walk = node => {
+          for (let n = node.firstChild; n && size < 400000; n = n.nextSibling) {
+            if (n.nodeType === 3) { line += n.data; continue; }
+            if (n.nodeType !== 1) continue;
+            const tag = n.tagName.toUpperCase();
+            if (none.has(tag) || tag === 'RT' || tag === 'RP') continue;
+            const block = !inline.has(tag);
+            if (block) end();
+            walk(n);
+            if (block) end();
+          }
+        };
+        if (doc.body) walk(doc.body);
+        end();
+        let base = address;
+        try { base = new URL(doc.querySelector('base[href]')?.getAttribute('href') || '', address).href; } catch {}
+        const links = [];
+        for (const a of doc.querySelectorAll('a[href], area[href]')) {
+          if (links.length >= 3000) break;
+          if (a.hasAttribute('download') && !/\.pdf/i.test(a.getAttribute('href'))) continue;
+          try {
+            const url = new URL(a.getAttribute('href'), base);
+            if (!/^https?:$/.test(url.protocol)) continue;
+            url.hash = '';
+            links.push([url.href, (a.textContent || a.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim().slice(0, 200), /nofollow/i.test(a.rel || '') ? '1' : '']);
+          } catch {}
+        }
+        return { title: (doc.querySelector('title')?.textContent || '').replace(/\s+/g, ' ').trim(), lines, links, size, scripts: doc.querySelectorAll('script').length };
+      };
+      const parse = (base64, charset, address) => {
+        const raw = atob(base64), bytes = new Uint8Array(raw.length);
+        for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+        const mark = bytes[0] === 0xEF && bytes[1] === 0xBB ? 'utf-8' : bytes[0] === 0xFE && bytes[1] === 0xFF ? 'utf-16be' : bytes[0] === 0xFF && bytes[1] === 0xFE ? 'utf-16le' : '';
+        const told = /<meta[^>]+charset\s*=\s*["']?\s*([\w-]+)/i.exec(raw.slice(0, 4096))?.[1] || /<\?xml[^>]+encoding\s*=\s*["']([\w-]+)/i.exec(raw.slice(0, 200))?.[1];
+        let decoder;
+        for (const name of [mark, charset, told, 'utf-8']) {
+          if (!name) continue;
+          try { decoder = new TextDecoder(name); break; } catch {}
+        }
+        return read(new DOMParser().parseFromString(decoder.decode(bytes), 'text/html'), address);
+      };
+      return { read, parse };
+    })();
+    """#
+
+    /// Colours the words on a page and goes to the line that the search showed. Waits for text that comes late.
+    static func show(_ words: [String], line: String) -> String { """
+    (() => {
+      const words = \(json(words)), wanted = \(json(line));
+
+    """ + #"""
+      const plain = s => s.normalize('NFKC').toLowerCase();
+      const token = globalThis.__kamiShow = {};
+      let touched = false;
+      for (const kind of ['touchstart', 'wheel']) addEventListener(kind, () => { touched = true; }, { once: true, passive: true });
+      const look = () => {
+        // The text without its spaces, and where each letter stands.
+        let text = '';
+        const at = [], gap = [];
+        let space = false;
+        const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT,
+          n => /^(SCRIPT|STYLE|NOSCRIPT|TEXTAREA|RT|RP)$/.test(n.parentElement?.tagName || '') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT);
+        for (let n; (n = walker.nextNode());) {
+          for (let i = 0; i < n.data.length; i++) {
+            if (/\s/.test(n.data[i])) { space = true; continue; }
+            for (const c of plain(n.data[i])) for (let k = 0; k < c.length; k++) { text += c[k]; at.push([n, i]); gap.push(space); space = false; }
+          }
+        }
+        const range = (from, length) => {
+          const r = document.createRange();
+          r.setStart(...at[from]);
+          r.setEnd(at[from + length - 1][0], at[from + length - 1][1] + 1);
+          return r;
+        };
+        const found = [];
+        for (const word of words) {
+          for (let i = text.indexOf(word); i >= 0 && found.length < 2000; i = text.indexOf(word, i + word.length)) {
+            // Letters of two words are not one word.
+            let whole = true;
+            for (let k = i + 1; k < i + word.length; k++) if (gap[k]) { whole = false; break; }
+            if (whole) found.push({ at: i, range: range(i, word.length) });
+          }
+        }
+        if (!found.length) return false;
+        found.sort((a, b) => a.at - b.at);
+        if (globalThis.Highlight && CSS.highlights) {
+          CSS.highlights.set('kami-found', new Highlight(...found.map(f => f.range)));
+          if (!document.getElementById('kami-found')) {
+            const style = document.createElement('style');
+            style.id = 'kami-found';
+            style.textContent = '::highlight(kami-found) { background-color: #ffd84d; color: #000; }';
+            document.documentElement.append(style);
+          }
+        }
+        const part = plain(wanted.replace(/^…|…$/g, '')).replace(/\s/g, ''), from = part ? text.indexOf(part) : -1;
+        const goal = (from >= 0 && found.find(f => f.at >= from && f.at < from + part.length)) || found[0];
+        for (let e = goal.range.startContainer.parentElement; e; e = e.parentElement) {
+          if (e.tagName === 'DETAILS') e.open = true;
+          if (e.getAttribute('hidden') === 'until-found') { e.dispatchEvent(new Event('beforematch', { bubbles: true })); e.removeAttribute('hidden'); }
+        }
+        const go = () => {
+          if (touched || globalThis.__kamiShow !== token) return;
+          let box = goal.range.getBoundingClientRect();
+          if (!box.height) box = found.map(f => f.range.getBoundingClientRect()).find(b => b.height) || box;
+          if (box.height && (box.top < 60 || box.bottom > innerHeight - 60)) scrollBy({ top: box.top - innerHeight / 3, behavior: 'instant' });
+        };
+        go();
+        // Pictures that come in push the place away.
+        for (const wait of [400, 1200, 2500]) setTimeout(go, wait);
+        return true;
+      };
+      let tries = 0;
+      const again = () => { if (globalThis.__kamiShow === token && document.body && !look() && ++tries < 12) setTimeout(again, 500); };
+      again();
+    })();
+    """# }
+
     /// The words of a page, piece by piece, for the translation.
     static let words = """
     (() => {
