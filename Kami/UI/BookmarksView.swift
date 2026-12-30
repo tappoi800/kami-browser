@@ -320,7 +320,7 @@ struct FolderView: View {
         Button("今のグループで開く", systemImage: "plus.square.on.square") { open(mark, inGroup: true) }
         Button("右端に開く", systemImage: "plus") { open(mark) }
         Button("フォルダを選ぶ", systemImage: "folder") {
-            CentreDialog.show(FolderPicker(bookmark: mark.id), browser: browser) { if browser.library.bookmark(mark.id) != nil { browser.settle(mark.id) } }
+            CentreDialog.show(FolderPicker(bookmark: mark.id), pulls: false, browser: browser) { if browser.library.bookmark(mark.id) != nil { browser.settle(mark.id) } }
         }
         Button("名前を変える", systemImage: "pencil") { name = mark.title; naming = .mark(mark.id) }
         Button("メモを書く", systemImage: "square.and.pencil") { note = mark.note; editing = mark.id }

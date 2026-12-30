@@ -484,7 +484,7 @@ final class BrowserViewController: UIViewController {
     private func bookmarkPage() {
         guard let page = shownPage, let url = page.webView.url else { return }
         let id = browser.bookmark(url: url, title: page.webView.title ?? "", page: page)
-        CentreDialog.show(FolderPicker(bookmark: id), browser: browser) { [weak self] in self?.settle(id) }
+        CentreDialog.show(FolderPicker(bookmark: id), pulls: false, browser: browser) { [weak self] in self?.settle(id) }
     }
 
     private func settle(_ id: UUID) {
@@ -846,7 +846,7 @@ extension BrowserViewController: WebTabDelegate {
             item("ブックマークに追加", "bookmark") { [weak self] in
                 guard let self else { return }
                 let id = browser.bookmark(url: url, title: "", page: nil)
-                CentreDialog.show(FolderPicker(bookmark: id), browser: browser) { [weak self] in self?.settle(id) }
+                CentreDialog.show(FolderPicker(bookmark: id), pulls: false, browser: browser) { [weak self] in self?.settle(id) }
             },
             item("URLをコピー", "doc.on.doc") { [weak self] in
                 UIPasteboard.general.url = url
