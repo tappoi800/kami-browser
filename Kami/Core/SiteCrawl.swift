@@ -39,7 +39,12 @@ struct SiteCrawl {
     private(set) var isWide = false
     private var words: [String]
     private var known: Set<String>
-    private var hot: [ReadPage.Link] = [], cold: [ReadPage.Link] = [], later: [ReadPage.Link] = []
+    /// `twins`: pages of which one with another ending was found before. They often say the same, so they come last.
+    private var hot: [ReadPage.Link] = [], cold: [ReadPage.Link] = [], twins: [ReadPage.Link] = [], later: [ReadPage.Link] = []
+    private var paths: Set<String> = []
+    private var found: [ReadPage.Link] = []
+    /// Links that have all of the words in their own text: known before their pages are read.
+    private(set) var named: [ReadPage.Link] = []
     var rules = RobotRules()
 
     init(start: URL, words: [String]) {
@@ -48,26 +53,37 @@ struct SiteCrawl {
         known = [Self.key(start)]
     }
 
-    var left: Int { hot.count + cold.count }
+    var left: Int { hot.count + cold.count + twins.count }
     var hasMore: Bool { !isWide || left > 0 }
 
     /// `fromStart`: found on the page the search began on.
     mutating func add(_ links: [ReadPage.Link], fromStart: Bool) {
         for link in links where known.count < Self.mostKnown && Self.isSafe(link) && Self.isSameHost(link.url, start) && rules.allow(link.url) {
-            guard known.insert(Self.key(link.url)).inserted else { continue }
+            let key = Self.key(link.url)
+            guard known.insert(key).inserted else { continue }
+            found.append(link)
+            if hasAll(link) { named.append(link) }
             if isWide || fromStart { put(link) } else { later.append(link) }
         }
     }
 
+    private func hasAll(_ link: ReadPage.Link) -> Bool {
+        let text = link.text.precomposedStringWithCompatibilityMapping.lowercased()
+        return !words.isEmpty && words.allSatisfy(text.contains)
+    }
+
     private mutating func put(_ link: ReadPage.Link) {
         let text = (link.text + " " + (link.url.absoluteString.removingPercentEncoding ?? "")).precomposedStringWithCompatibilityMapping.lowercased()
-        if words.contains(where: text.contains) { hot.append(link) } else { cold.append(link) }
+        if words.contains(where: text.contains) { return hot.append(link) }
+        let path = String(Self.key(link.url).prefix { $0 != "?" })
+        if paths.insert(path).inserted { cold.append(link) } else { twins.append(link) }
     }
 
     /// Links that speak of the words themselves are read before the others.
     mutating func next() -> URL? {
         if !hot.isEmpty { return hot.removeFirst().url }
-        return cold.isEmpty ? nil : cold.removeFirst().url
+        if !cold.isEmpty { return cold.removeFirst().url }
+        return twins.isEmpty ? nil : twins.removeFirst().url
     }
 
     mutating func putBack(_ url: URL) { if Self.isSameHost(url, start) { hot.insert(.init(url: url, text: ""), at: 0) } }
@@ -77,8 +93,9 @@ struct SiteCrawl {
 
     mutating func look(for words: [String]) {
         self.words = words
-        let all = hot + cold
-        (hot, cold) = ([], [])
+        named = found.filter(hasAll)
+        let all = hot + cold + twins
+        (hot, cold, twins, paths) = ([], [], [], [])
         all.forEach { put($0) }
     }
 

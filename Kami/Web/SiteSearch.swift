@@ -20,6 +20,7 @@ final class SiteSearch: ObservableObject {
 
     /// After so many pages it asks before it goes on.
     static let portion = 100
+    private static let lanes = 3
     private static let staysFresh: TimeInterval = 30 * 60
 
     @Published private(set) var state = State.idle
@@ -43,6 +44,11 @@ final class SiteSearch: ObservableObject {
     private var worker: Task<Void, Never>?
     private var parser: WKWebView?
     private var hasRules = false
+    /// One for all pages: the way to the site is opened once.
+    private var session: URLSession?
+    /// A place in the list, once given, stays: nothing moves away under the finger.
+    private var places: [String: Int] = [:]
+    private var isRunning = false
 
     init(sites: WKWebsiteDataStore, makePage: @escaping () -> WebTab) {
         self.sites = sites
@@ -64,6 +70,7 @@ final class SiteSearch: ObservableObject {
         guard !words.isEmpty, let url = page.webView.url, ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { return }
         halt()
         self.typed = typed.trimmingCharacters(in: .whitespacesAndNewlines)
+        if self.words != words { places = [:] }
         self.words = words
         let goesOn = covers(url) && Date().timeIntervalSince(begun) < Self.staysFresh
         if !goesOn { forget() }
@@ -113,6 +120,8 @@ final class SiteSearch: ObservableObject {
         forget()
         typed = ""
         state = .idle
+        session?.invalidateAndCancel()
+        session = nil
         parser = nil
     }
 
@@ -126,12 +135,21 @@ final class SiteSearch: ObservableObject {
         crawl = nil
         start = nil
         hits = []
+        places = [:]
         (read, failed) = (0, 0)
         hasRules = false
     }
 
     private func show() {
-        hits = text.hits(for: words)
+        var all = text.hits(for: words)
+        let have = Set(all.map(\.id))
+        // Their own text says it, before the page is read.
+        for link in crawl?.named ?? [] {
+            let key = SiteCrawl.key(link.url)
+            if !have.contains(key) { all.append(.init(id: key, url: link.url, title: link.text, lines: [], count: 0)) }
+        }
+        for hit in all where places[hit.id] == nil { places[hit.id] = places.count }
+        hits = all.sorted { places[$0.id, default: 0] < places[$1.id, default: 0] }
         read = text.count
     }
 
@@ -148,6 +166,7 @@ final class SiteSearch: ObservableObject {
         let here = Self.page(found, at: url)
         if let old = crawl { new.rules = old.rules }
         if !hasRules {
+            await connect()
             if let answer = try? await fetch(Self.root(url, "/robots.txt"), most: 500_000), answer.status == 200, !answer.type.contains("html") {
                 new.rules = RobotRules(String(decoding: answer.data, as: UTF8.self))
             }
@@ -161,45 +180,74 @@ final class SiteSearch: ObservableObject {
         crawl = new
     }
 
+    /// What the lanes of one go share.
+    private final class Round {
+        var fresh = 0, bad = 0, active = 0
+        var verdict: State?
+    }
+
     private func go() async {
         let spare = SpareTime()
         defer { spare.end() }
-        var fresh = 0, bad = 0
-        while !Task.isCancelled {
-            guard let url = crawl?.next() else { return end(crawl?.isWide == true ? .done : .near) }
+        await connect()
+        let round = Round()
+        // A few at once, not many: the site should not take it for an attack. One, where the site asks for pauses.
+        let lanes = (crawl?.rules.pause ?? 0) > 0 ? 1 : Self.lanes
+        await withTaskGroup(of: Void.self) { group in
+            for _ in 0..<lanes { group.addTask { [weak self] in await self?.lane(round) } }
+        }
+        guard !Task.isCancelled else { return }
+        end(round.verdict ?? (crawl?.isWide == true ? .done : .near))
+    }
+
+    private func lane(_ round: Round) async {
+        while !Task.isCancelled, round.verdict == nil {
+            guard let url = crawl?.next() else {
+                // The others may still bring links.
+                if round.active == 0 { return }
+                try? await Task.sleep(nanoseconds: 100_000_000)
+                continue
+            }
             // Read already, on the way from another page. Its links lead on all the same.
             let key = SiteCrawl.key(url)
             if text.has(key) {
                 if let page = text.page(key) { crawl?.add(page.links, fromStart: false) }
                 continue
             }
-            if fresh >= Self.portion {
+            if round.fresh >= Self.portion {
                 crawl?.putBack(url)
-                return end(.paused)
+                round.verdict = .paused
+                return
             }
-            while UIApplication.shared.applicationState == .background, !Task.isCancelled { try? await Task.sleep(nanoseconds: 500_000_000) }
-            // One after the other and not in a rush: the site should not take it for an attack.
-            if fresh > 0 { try? await Task.sleep(nanoseconds: UInt64(max(0.4, crawl?.rules.pause ?? 0) * 1_000_000_000)) }
+            round.fresh += 1
+            round.active += 1
+            await take(url, round)
+            round.active -= 1
+            try? await Task.sleep(nanoseconds: UInt64(max(0.2, crawl?.rules.pause ?? 0) * 1_000_000_000))
+        }
+    }
+
+    private func take(_ url: URL, _ round: Round) async {
+        while UIApplication.shared.applicationState == .background, !Task.isCancelled { try? await Task.sleep(nanoseconds: 500_000_000) }
+        do {
+            let page = try await get(url)
             guard !Task.isCancelled else { crawl?.putBack(url); return }
-            fresh += 1
-            do {
-                let page = try await get(url)
-                guard !Task.isCancelled else { crawl?.putBack(url); return }
-                bad = 0
-                guard let page else { continue }
-                crawl?.note(page.url)
-                crawl?.add(page.links, fromStart: false)
-                if text.add(page) { show() }
-            } catch {
-                guard !Task.isCancelled else { crawl?.putBack(url); return }
-                if case Trouble.busy = error {
-                    crawl?.putBack(url)
-                    return end(.stopped("サイトから「少し待って」と言われたので、止めました。時間をおいて続けられます。"))
-                }
-                failed += 1
-                bad += 1
-                if bad >= 6 { return end(.stopped("続けて読めなかったので、止めました。通信か、サイトの制限かもしれません。")) }
+            round.bad = 0
+            guard let page else { return }
+            crawl?.note(page.url)
+            crawl?.add(page.links, fromStart: false)
+            text.add(page)
+            show()
+        } catch {
+            guard !Task.isCancelled else { crawl?.putBack(url); return }
+            if case Trouble.busy = error {
+                crawl?.putBack(url)
+                round.verdict = .stopped("サイトから「少し待って」と言われたので、止めました。時間をおいて続けられます。")
+                return
             }
+            failed += 1
+            round.bad += 1
+            if round.bad >= 8 { round.verdict = .stopped("続けて読めなかったので、止めました。通信か、サイトの制限かもしれません。") }
         }
     }
 
@@ -240,34 +288,47 @@ final class SiteSearch: ObservableObject {
     }
 
     private func fetch(_ url: URL, most: Int) async throws -> Answer {
-        let cookies = await sites.httpCookieStore.allCookies()
-        return try await Self.fetch(url, most: most, agent: agent, cookies: cookies)
+        if session == nil { await connect() }
+        guard let session else { throw Trouble.no }
+        return try await Self.fetch(url, most: most, session)
     }
 
-    /// `cookies` go only to the site itself: pages for members need them.
-    nonisolated private static func fetch(_ url: URL, most: Int, agent: String, cookies: [HTTPCookie]) async throws -> Answer {
+    /// The person's cookies go only to the site itself: pages for members need them.
+    private func connect() async {
+        guard let host = start?.host?.lowercased() else { return }
+        let cookies = await sites.httpCookieStore.allCookies()
+        guard !Task.isCancelled else { return }
         let settings = URLSessionConfiguration.ephemeral
         settings.timeoutIntervalForRequest = 15
         settings.timeoutIntervalForResource = 40
         settings.httpAdditionalHeaders = ["User-Agent": agent, "Accept": "text/html,application/xhtml+xml,application/pdf;q=0.9,*/*;q=0.5"]
-        let host = url.host?.lowercased() ?? ""
+        settings.httpMaximumConnectionsPerHost = Self.lanes
         for cookie in cookies {
             let domain = cookie.domain.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "."))
             if host == domain || host.hasSuffix("." + domain) { settings.httpCookieStorage?.setCookie(cookie) }
         }
-        let session = URLSession(configuration: settings)
-        defer { session.invalidateAndCancel() }
+        session?.finishTasksAndInvalidate()
+        session = URLSession(configuration: settings)
+    }
+
+    nonisolated private static func fetch(_ url: URL, most: Int, _ session: URLSession) async throws -> Answer {
         let (bytes, response) = try await session.bytes(from: url)
         guard let response = response as? HTTPURLResponse else { throw Trouble.no }
         let type = response.mimeType?.lowercased() ?? ""
         var answer = Answer(url: response.url ?? url, status: response.statusCode, type: type, charset: response.textEncodingName ?? "", data: Data())
         // Pictures, films and the like are left alone as soon as they say what they are.
-        guard response.statusCode == 200, type.contains("html") || type.contains("text") || type.contains("xml") || type == "application/pdf" else { return answer }
+        guard response.statusCode == 200, type.contains("html") || type.contains("text") || type.contains("xml") || type == "application/pdf" else {
+            bytes.task.cancel()
+            return answer
+        }
         let most = type == "application/pdf" ? 20_000_000 : most
-        guard response.expectedContentLength <= Int64(most) else { return answer }
+        guard response.expectedContentLength <= Int64(most) else {
+            bytes.task.cancel()
+            return answer
+        }
         for try await byte in bytes {
             answer.data.append(byte)
-            if answer.data.count >= most { break }
+            if answer.data.count >= most { bytes.task.cancel(); break }
         }
         return answer
     }
@@ -319,12 +380,17 @@ final class SiteSearch: ObservableObject {
             }
             if let found { return found }
             // iOS may have ended it to free memory.
-            parser = nil
+            if parser === view { parser = nil }
         }
         return nil
     }
 
     private func run(_ url: URL) async -> ReadPage? {
+        // One at a time: whole pages take memory.
+        while isRunning, !Task.isCancelled { try? await Task.sleep(nanoseconds: 100_000_000) }
+        guard !Task.isCancelled else { return nil }
+        isRunning = true
+        defer { isRunning = false }
         let tab = makePage()
         tab.downloadFolder = Browser.passingFolder.appendingPathComponent(UUID().uuidString, isDirectory: true)
         defer {
