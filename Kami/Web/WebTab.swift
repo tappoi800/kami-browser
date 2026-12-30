@@ -50,6 +50,8 @@ final class WebTab: NSObject {
     private(set) var deaths = 0
     /// iOS ended it while nobody saw it: it loads again when it is next shown.
     private(set) var isGone = false
+    /// It had its time behind the others: not again before it was shown.
+    var hadItsTime = false
     /// It was on the screen once.
     var wasSeen = false
     /// Set while it loads behind the others, for when iOS ends it there.

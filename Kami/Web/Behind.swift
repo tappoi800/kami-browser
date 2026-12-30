@@ -26,6 +26,7 @@ final class Behind {
 
     func take(_ page: WebTab) {
         guard guests[page.id] == nil, page.webView.window == nil, let place = open() else { return }
+        page.hadItsTime = true
         let view = page.webView
         view.translatesAutoresizingMaskIntoConstraints = true
         view.autoresizingMask = []
