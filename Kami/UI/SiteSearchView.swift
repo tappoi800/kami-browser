@@ -17,6 +17,7 @@ struct SiteSearchView: View {
         NavigationStack {
             VStack(spacing: 0) {
                 field
+                ways
                 List {
                     if isHere {
                         Section { status }.listRowBackground(Color.card)
@@ -28,15 +29,10 @@ struct SiteSearchView: View {
                         }
                     } else {
                         Section {
-                            Text("このページと、リンク先のページを順に読んで、言葉が入っているページを並べます。足りなければ、サイト全体へ広げられます。")
-                                .font(.subheadline).foregroundStyle(.secondary)
+                            Text("「アプリで全部調べる」は、このページとリンク先を取ってきて、言葉が入っているページをここに並べます。ログイン中のページや、載ったばかりのページも探せます。")
+                            Text("「Googleで一瞬」は、Googleがこのサイトで見つけているページを、一致検索で開きます。")
                         }
-                        .listRowBackground(Color.card)
-                    }
-                    if let google {
-                        Section {
-                            Button { leave { browser.openAndGo(google, from: page.id) } } label: { Label("Googleでこのサイトを探す", systemImage: "magnifyingglass") }
-                        }
+                        .font(.subheadline).foregroundStyle(.secondary)
                         .listRowBackground(Color.card)
                     }
                 }
@@ -69,6 +65,24 @@ struct SiteSearchView: View {
         .padding(.horizontal, 14).frame(height: 46)
         .background(Color.card, in: Capsule())
         .padding(.horizontal, 16).padding(.vertical, 8)
+    }
+
+    private var ways: some View {
+        HStack(spacing: 10) {
+            Button { focused = false; search.search(text, from: page) } label: { way("アプリで全部調べる", "doc.text.magnifyingglass", strong: true) }
+            Button { if let google { leave { browser.openAndGo(google, from: page.id) } } } label: { way("Googleで一瞬", "bolt", strong: false) }
+        }
+        .buttonStyle(.plain)
+        .disabled(google == nil)
+        .opacity(google == nil ? 0.45 : 1)
+        .padding(.horizontal, 16).padding(.bottom, 8)
+    }
+
+    private func way(_ name: String, _ symbol: String, strong: Bool) -> some View {
+        Label(name, systemImage: symbol).font(.subheadline.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.8)
+            .frame(maxWidth: .infinity).frame(height: 44)
+            .foregroundStyle(strong ? Color.page : .primary)
+            .background(strong ? Color.primary : Color.card, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 
     @ViewBuilder private var status: some View {
@@ -123,6 +137,7 @@ struct SiteSearchView: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text(coloured(hit.title.isEmpty ? Address.shown(hit.url) : hit.title)).font(.body.weight(.semibold)).lineLimit(2)
                 ForEach(Array(hit.lines.enumerated()), id: \.offset) { Text(coloured($0.element)).font(.subheadline).lineLimit(3) }
+                if hit.lines.isEmpty, hit.count == 0 { Text("リンクの文字にあります").font(.subheadline).foregroundStyle(.secondary) }
                 Text((hit.url.path.removingPercentEncoding ?? hit.url.path) + (hit.count > 1 ? "、\(hit.count)か所" : ""))
                     .font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }
@@ -150,9 +165,10 @@ struct SiteSearchView: View {
     }
 
     private var google: URL? {
-        let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        // In quotes: these very words, nothing like them.
+        let words = text.split(whereSeparator: \.isWhitespace).map { "\"\($0.filter { $0 != "\"" })\"" }.filter { $0.count > 2 }
         guard !words.isEmpty, let host = url?.host else { return nil }
-        return SearchEngine.google.url(for: "site:\(host) \(words)")
+        return SearchEngine.google.url(for: "site:\(host) " + words.joined(separator: " "))
     }
 
     private func leave(_ run: @escaping () -> Void) {
