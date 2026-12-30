@@ -1,112 +1,193 @@
 import SwiftUI
 
 struct BookmarksView: View {
-    @EnvironmentObject private var browser: Browser
     @Environment(\.dismiss) private var dismiss
-    @State private var naming: Naming?
-    @State private var name = ""
-    @State private var deleting: Folder?
-
-    private enum Naming { case new, folder(UUID) }
 
     var body: some View {
         NavigationStack {
-            List {
-                ForEach(browser.library.folders) { folder in
-                    NavigationLink(value: folder.id) {
-                        Label {
-                            VStack(alignment: .leading) {
-                                Text(folder.name).fontWeight(.medium)
-                                Text("\(folder.items.count)件").font(.caption).foregroundStyle(.secondary)
-                            }
-                        } icon: { Image(systemName: folder.id == BookmarkLibrary.inboxID ? "tray" : "folder").foregroundStyle(.secondary) }
-                    }
-                    .contextMenu {
-                        Button("全部開く", systemImage: "square.stack") { browser.openFolder(folder.id); dismiss() }.disabled(folder.items.isEmpty)
-                        if folder.id != BookmarkLibrary.inboxID {
-                            Button("名前を変える", systemImage: "pencil") { name = folder.name; naming = .folder(folder.id) }
-                            Button("フォルダを削除", systemImage: "trash", role: .destructive) { deleting = folder }
-                        }
-                    }
-                }
-                .onMove { browser.moveFolders(from: $0, to: $1) }
-            }
-            .listStyle(.plain)
-            .navigationTitle("ブックマーク")
-            .navigationBarTitleDisplayMode(.inline)
-            .navigationDestination(for: UUID.self) { FolderView(id: $0, leave: { dismiss() }) }
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button("新規フォルダ", systemImage: "folder.badge.plus") { name = ""; naming = .new }
-                }
-                ToolbarItem(placement: .topBarTrailing) { Button("完了") { dismiss() }.fontWeight(.semibold) }
-            }
+            FolderView(id: nil, leave: { dismiss() })
+                .navigationDestination(for: UUID.self) { FolderView(id: $0, leave: { dismiss() }) }
         }
-        .alert("フォルダの名前", isPresented: Binding(get: { naming != nil }, set: { if !$0 { naming = nil } }), presenting: naming) { naming in
-            TextField("名前", text: $name)
-            Button("やめる", role: .cancel) {}
-            Button("決定") {
-                switch naming {
-                case .new: if !name.trimmingCharacters(in: .whitespaces).isEmpty { browser.addFolder(name) }
-                case .folder(let id): browser.rename(folder: id, to: name)
-                }
-            }
-        }
-        .confirmationDialog("フォルダを削除しますか？", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
-                            titleVisibility: .visible, presenting: deleting) { folder in
-            Button("「\(folder.name)」を削除", role: .destructive) { browser.delete(folder: folder.id) }
-        } message: { _ in Text("ほかのフォルダに入っていないブックマークは「あとで整理」に移ります。") }
     }
 }
 
+/// What lies in a folder: folders first, then bookmarks. Without an id: the outermost folders.
 struct FolderView: View {
-    var id: UUID
+    var id: UUID?
     var leave: () -> Void
     @EnvironmentObject private var browser: Browser
+    @State private var words = ""
+    @State private var choosing = false
+    @State private var chosen: Set<UUID> = []
+    @State private var naming: Naming?
+    @State private var name = ""
     @State private var editing: UUID?
     @State private var note = ""
+    @State private var moving: Moving?
+    @State private var deleting: Folder?
+    @State private var clearing = false
+    @State private var opening: UUID?
+    @State private var exporting: BookmarkExport?
+    @State private var importing = false
 
-    private var marks: [Bookmark] { browser.library.bookmarks(in: id) }
+    private enum Naming { case new, folder(UUID), mark(UUID) }
+
+    private struct Moving: Identifiable {
+        let id = UUID()
+        var marks: [UUID] = []
+        var folder: UUID?
+    }
+
+    /// More tabs than this are not opened without asking.
+    private static let manyTabs = 20
+
+    private var isSearching: Bool { !words.trimmingCharacters(in: .whitespaces).isEmpty }
+    private var marks: [Bookmark] {
+        if isSearching { return browser.library.find(words, in: id) }
+        return id.map { browser.library.bookmarks(in: $0) } ?? []
+    }
 
     var body: some View {
+        let marks = marks, folders = isSearching ? [] : browser.library.folders(in: id)
         Group {
-            if marks.isEmpty {
-                ContentUnavailableView("まだ何も入っていません", systemImage: "bookmark")
-            } else if browser.settings.bookmarkCards {
-                cards
-            } else {
-                list
+            if browser.settings.bookmarkCards, !choosing, id != nil || isSearching { cards(folders, marks) } else { list(folders, marks) }
+        }
+        .overlay {
+            if marks.isEmpty, folders.isEmpty {
+                if isSearching { ContentUnavailableView.search(text: words) } else { ContentUnavailableView("まだ何も入っていません", systemImage: "bookmark") }
             }
         }
-        .navigationTitle(browser.library.folder(id)?.name ?? "")
+        .searchable(text: $words, placement: .navigationBarDrawer(displayMode: .automatic), prompt: id == nil ? "ブックマークを探す" : "このフォルダの中を探す")
+        .navigationTitle(choosing ? "\(chosen.count)件を選択中" : id.map { browser.library.folder($0)?.name ?? "" } ?? "ブックマーク")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Button(browser.settings.bookmarkCards ? "リスト表示" : "カード表示",
-                       systemImage: browser.settings.bookmarkCards ? "list.bullet" : "square.grid.2x2") { browser.settings.bookmarkCards.toggle() }
-            }
-        }
+        .toolbar { tools(marks) }
         // At the bottom, where the thumb is.
-        .safeAreaInset(edge: .bottom) {
-            if !marks.isEmpty {
-                Button { browser.openFolder(id); leave() } label: {
-                    Text("全部開く（\(marks.count)）").fontWeight(.semibold).frame(maxWidth: .infinity).frame(height: 34)
-                }
-                .buttonStyle(.borderedProminent).buttonBorderShape(.capsule).padding(.horizontal, 16).padding(.bottom, 6)
+        .safeAreaInset(edge: .bottom) { if choosing { choice(marks) } else { openAll(marks) } }
+        .onChange(of: words) { chosen = [] }
+        .sheet(item: $moving) { moving in
+            FolderTree(title: moving.folder == nil ? "\(moving.marks.count)件の移動先" : "フォルダの移動先", moving: moving.folder) { place in
+                if let folder = moving.folder { return browser.move(folder: folder, into: place) }
+                guard let place else { return }
+                browser.move(bookmarks: moving.marks, outOf: id, to: place)
+                endChoice()
             }
         }
-        .alert("メモ", isPresented: Binding(get: { editing != nil }, set: { if !$0 { editing = nil } }), presenting: editing) { mark in
-            TextField("メモ", text: $note)
-            Button("やめる", role: .cancel) {}
-            Button("保存") { browser.update(bookmark: mark) { $0.note = note } }
+        .bookmarkFiles(exporting: $exporting, importing: $importing)
+        .modifier(Questions(naming: Binding(get: { naming != nil }, set: { if !$0 { naming = nil } }), title: title, name: $name, decide: decide,
+                            editing: $editing, note: $note, deleting: $deleting, opening: $opening, clearing: $clearing, count: chosen.count,
+                            open: { browser.openFolder($0); leave() }, clear: { browser.delete(bookmarks: chosen); endChoice() }))
+    }
+
+    private var title: String { if case .mark = naming { return "ブックマークの名前" } else { return "フォルダの名前" } }
+
+    private func decide() {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, let naming else { return }
+        switch naming {
+        case .new: browser.addFolder(name, in: id)
+        case .folder(let folder): browser.rename(folder: folder, to: name)
+        case .mark(let mark): browser.update(bookmark: mark) { $0.title = name }
         }
     }
 
-    private var cards: some View {
+    private func endChoice() {
+        choosing = false
+        chosen = []
+    }
+
+    // MARK: Around the list
+
+    @ToolbarContentBuilder private func tools(_ marks: [Bookmark]) -> some ToolbarContent {
+        ToolbarItemGroup(placement: .topBarTrailing) {
+            if choosing {
+                Button("完了", action: endChoice).fontWeight(.semibold)
+            } else {
+                Menu {
+                    Button("新規フォルダ", systemImage: "folder.badge.plus") { name = ""; naming = .new }
+                    Button("まとめて選ぶ", systemImage: "checkmark.circle") { choosing = true }.disabled(marks.isEmpty)
+                    Button(browser.settings.bookmarkCards ? "リスト表示" : "カード表示",
+                           systemImage: browser.settings.bookmarkCards ? "list.bullet" : "square.grid.2x2") { browser.settings.bookmarkCards.toggle() }
+                    Divider()
+                    Button(id == nil ? "JSONに書き出す" : "このフォルダをJSONに書き出す", systemImage: "square.and.arrow.up") { exporting = .init(folder: id) }
+                    if id == nil { Button("JSONを読み込む", systemImage: "square.and.arrow.down") { importing = true } }
+                } label: { Image(systemName: "ellipsis.circle") }
+                    .accessibilityLabel("ブックマークの操作")
+                if id == nil { Button("完了", action: leave).fontWeight(.semibold) }
+            }
+        }
+    }
+
+    @ViewBuilder private func openAll(_ marks: [Bookmark]) -> some View {
+        if let id, !isSearching, !marks.isEmpty {
+            Button { open(all: id, marks.count) } label: {
+                Text("全部開く（\(marks.count)）").fontWeight(.semibold).frame(maxWidth: .infinity).frame(height: 34)
+            }
+            .buttonStyle(.borderedProminent).buttonBorderShape(.capsule).padding(.horizontal, 16).padding(.bottom, 6)
+        }
+    }
+
+    private func choice(_ marks: [Bookmark]) -> some View {
+        let all = !marks.isEmpty && chosen.count == marks.count
+        return HStack {
+            Button(all ? "全部外す" : "全部選ぶ") { chosen = all ? [] : Set(marks.map(\.id)) }
+            Spacer()
+            Button("移動", systemImage: "folder") { moving = Moving(marks: marks.map(\.id).filter(chosen.contains)) }.disabled(chosen.isEmpty)
+            Spacer()
+            Button("削除", systemImage: "trash", role: .destructive) { clearing = true }.disabled(chosen.isEmpty)
+        }
+        .padding(.horizontal, 20).frame(height: 52)
+        .background(Color.bar)
+    }
+
+    private func open(all folder: UUID, _ count: Int) {
+        if count > Self.manyTabs { opening = folder } else { browser.openFolder(folder); leave() }
+    }
+
+    // MARK: Rows and cards
+
+    private func list(_ folders: [Folder], _ marks: [Bookmark]) -> some View {
+        List {
+            if !choosing {
+                ForEach(folders) { link($0) }
+                    .onMove { browser.moveFolders(in: id, from: $0, to: $1) }
+            }
+            ForEach(marks) { mark in
+                Button { press(mark) } label: {
+                    HStack(spacing: 12) {
+                        if choosing {
+                            let on = chosen.contains(mark.id)
+                            Image(systemName: on ? "checkmark.circle.fill" : "circle").foregroundStyle(on ? Color.accent : .secondary).font(.system(size: 22))
+                        }
+                        SiteIcon(image: browser.pictures.image(Pictures.icon(mark.id)), title: mark.title)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(mark.title).fontWeight(.medium).lineLimit(2)
+                            let more = isSearching ? places(of: mark) : mark.note.isEmpty ? mark.summary : mark.note
+                            if !more.isEmpty { Text(more).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
+                            Text(Address.shown(mark.url)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                        }
+                    }
+                }
+                .foregroundStyle(.primary)
+                .accessibilityAddTraits(chosen.contains(mark.id) ? .isSelected : [])
+                .contextMenu { if !choosing { menu(mark) } }
+            }
+            .onMove(perform: isSearching || choosing || id == nil ? nil : { from, to in if let id { browser.moveItems(in: id, from: from, to: to) } })
+        }
+        .listStyle(.plain)
+    }
+
+    private func cards(_ folders: [Folder], _ marks: [Bookmark]) -> some View {
         ScrollView {
+            LazyVStack(alignment: .leading, spacing: 0) {
+                ForEach(folders) { folder in
+                    link(folder).buttonStyle(.plain).padding(.vertical, 9)
+                    Divider()
+                }
+            }
+            .padding(.horizontal, 16)
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 16)], spacing: 20) {
                 ForEach(marks) { mark in
-                    Button { open(mark) } label: {
+                    Button { press(mark) } label: {
                         VStack(alignment: .leading, spacing: 0) {
                             Thumbnail(image: browser.pictures.image(Pictures.bookmark(mark.id)), title: mark.title).frame(height: 98)
                             HStack(alignment: .top, spacing: 8) {
@@ -128,26 +209,35 @@ struct FolderView: View {
         }
     }
 
-    private var list: some View {
-        List {
-            ForEach(marks) { mark in
-                Button { open(mark) } label: {
-                    HStack(spacing: 12) {
-                        SiteIcon(image: browser.pictures.image(Pictures.icon(mark.id)), title: mark.title)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(mark.title).fontWeight(.medium).lineLimit(2)
-                            let more = mark.note.isEmpty ? mark.summary : mark.note
-                            if !more.isEmpty { Text(more).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
-                            Text(Address.shown(mark.url)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                        }
-                    }
+    private func link(_ folder: Folder) -> some View {
+        let inside = browser.library.folders(in: folder.id).count
+        return NavigationLink(value: folder.id) {
+            Label {
+                VStack(alignment: .leading) {
+                    Text(folder.name).fontWeight(.medium)
+                    Text((inside > 0 ? "フォルダ\(inside)個、" : "") + "\(folder.items.count)件").font(.caption).foregroundStyle(.secondary)
                 }
-                .foregroundStyle(.primary)
-                .contextMenu { menu(mark) }
-            }
-            .onMove { browser.moveItems(in: id, from: $0, to: $1) }
+            } icon: { Image(systemName: folder.id == BookmarkLibrary.inboxID ? "tray" : "folder").foregroundStyle(.secondary) }
+                .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
         }
-        .listStyle(.plain)
+        .contextMenu {
+            Button("全部開く", systemImage: "square.stack") { open(all: folder.id, folder.items.count) }.disabled(folder.items.isEmpty)
+            Button("JSONに書き出す", systemImage: "square.and.arrow.up") { exporting = .init(folder: folder.id) }
+            if folder.id != BookmarkLibrary.inboxID {
+                Button("名前を変える", systemImage: "pencil") { name = folder.name; naming = .folder(folder.id) }
+                Button("別のフォルダへ移す", systemImage: "folder") { moving = Moving(folder: folder.id) }
+                Button("フォルダを削除", systemImage: "trash", role: .destructive) { deleting = folder }
+            }
+        }
+    }
+
+    private func places(of mark: Bookmark) -> String {
+        browser.library.folders(of: mark.id).map { browser.library.path(of: $0.id) }.joined(separator: "、")
+    }
+
+    private func press(_ mark: Bookmark) {
+        guard choosing else { return open(mark) }
+        if chosen.remove(mark.id) == nil { chosen.insert(mark.id) }
     }
 
     private func open(_ mark: Bookmark, inGroup: Bool = false) {
@@ -161,10 +251,99 @@ struct FolderView: View {
         Button("フォルダを選ぶ", systemImage: "folder") {
             CentreDialog.show(FolderPicker(bookmark: mark.id), browser: browser) { if browser.library.bookmark(mark.id) != nil { browser.settle(mark.id) } }
         }
+        Button("名前を変える", systemImage: "pencil") { name = mark.title; naming = .mark(mark.id) }
         Button("メモを書く", systemImage: "square.and.pencil") { note = mark.note; editing = mark.id }
-        if id != BookmarkLibrary.inboxID {
+        if let id, id != BookmarkLibrary.inboxID, !isSearching {
             Button("このフォルダから外す", systemImage: "folder.badge.minus") { browser.take(mark.id, outOf: id); browser.settle(mark.id) }
         }
         Button("完全に削除", systemImage: "trash", role: .destructive) { browser.delete(bookmark: mark.id) }
+    }
+}
+
+/// The dialogs of a folder, apart from its list.
+private struct Questions: ViewModifier {
+    @Binding var naming: Bool
+    var title: String
+    @Binding var name: String
+    var decide: () -> Void
+    @Binding var editing: UUID?
+    @Binding var note: String
+    @Binding var deleting: Folder?
+    @Binding var opening: UUID?
+    @Binding var clearing: Bool
+    var count: Int
+    var open: (UUID) -> Void
+    var clear: () -> Void
+    @EnvironmentObject private var browser: Browser
+
+    func body(content: Content) -> some View {
+        content
+            .alert(title, isPresented: $naming) {
+                TextField("名前", text: $name)
+                Button("やめる", role: .cancel) {}
+                Button("決定", action: decide)
+            }
+            .alert("メモ", isPresented: Binding(get: { editing != nil }, set: { if !$0 { editing = nil } }), presenting: editing) { mark in
+                TextField("メモ", text: $note)
+                Button("やめる", role: .cancel) {}
+                Button("保存") { browser.update(bookmark: mark) { $0.note = note } }
+            }
+            .confirmationDialog("フォルダを削除しますか？", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
+                                titleVisibility: .visible, presenting: deleting) { folder in
+                Button("「\(folder.name)」を削除", role: .destructive) { browser.delete(folder: folder.id) }
+            } message: { _ in Text("中のフォルダは1段外へ、ほかのフォルダに入っていないブックマークは「あとで整理」に移ります。") }
+            .confirmationDialog("全部開きますか？", isPresented: Binding(get: { opening != nil }, set: { if !$0 { opening = nil } }),
+                                titleVisibility: .visible, presenting: opening) { folder in
+                Button("\(browser.library.folder(folder)?.items.count ?? 0)個のタブで開く") { open(folder) }
+            }
+            .confirmationDialog("\(count)件を完全に削除しますか？", isPresented: $clearing, titleVisibility: .visible) {
+                Button("\(count)件を削除", role: .destructive, action: clear)
+            } message: { Text("入っている全部のフォルダから消えます。") }
+    }
+}
+
+/// All folders as a tree, to choose where something goes.
+private struct FolderTree: View {
+    var title: String
+    /// The folder that is being moved: it cannot go into itself, but to the outermost place.
+    var moving: UUID?
+    var choose: (UUID?) -> Void
+    @EnvironmentObject private var browser: Browser
+    @Environment(\.dismiss) private var dismiss
+    @State private var naming = false
+    @State private var name = ""
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if moving != nil { row("一番外側", "square.dashed", 0) { choose(nil) } }
+                ForEach(browser.library.outline.filter { one in moving.map { browser.library.canMove(folder: $0, into: one.folder.id) } ?? true }, id: \.folder.id) { folder, depth in
+                    row(folder.name, folder.id == BookmarkLibrary.inboxID ? "tray" : "folder", depth) { choose(folder.id) }
+                }
+            }
+            .listStyle(.plain)
+            .navigationTitle(title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) { Button("新規フォルダ", systemImage: "folder.badge.plus") { name = ""; naming = true } }
+                ToolbarItem(placement: .topBarTrailing) { Button("やめる") { dismiss() } }
+            }
+            .alert("フォルダの名前", isPresented: $naming) {
+                TextField("名前", text: $name)
+                Button("やめる", role: .cancel) {}
+                Button("作って移す") {
+                    guard !name.trimmingCharacters(in: .whitespaces).isEmpty else { return }
+                    choose(browser.addFolder(name))
+                    dismiss()
+                }
+            }
+        }
+    }
+
+    private func row(_ name: String, _ symbol: String, _ depth: Int, _ run: @escaping () -> Void) -> some View {
+        Button { run(); dismiss() } label: {
+            Label(name, systemImage: symbol).lineLimit(1).padding(.leading, CGFloat(min(depth, 6)) * 20)
+        }
+        .foregroundStyle(.primary)
     }
 }

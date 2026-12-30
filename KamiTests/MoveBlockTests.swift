@@ -128,21 +128,37 @@ final class BookmarkTests: XCTestCase {
         XCTAssertEqual(library.bookmarks(in: folder).map(\.title), ["a", "b", "c"])
     }
 
-    func testExportAndImport() throws {
-        var library = BookmarkLibrary()
-        let folder = library.addFolder("朝")
-        library.save([SavedPage(url: url("a"), title: "a"), SavedPage(url: url("b"), title: "b")], in: folder)
-        let read = try BookmarkLibrary.read(library.exported())
-        XCTAssertEqual(read.folders, library.folders)
-        XCTAssertEqual(read.bookmarks.map(\.url), library.bookmarks.map(\.url))
+    /// Written by 0.7.1 and before, when folders lay in one row.
+    private let old = #"{"version":1,"folders":[{"id":"00000000-0000-0000-0000-000000000001","name":"あとで整理","items":["11111111-1111-1111-1111-111111111111"]},{"id":"22222222-2222-2222-2222-222222222222","name":"朝","items":["33333333-3333-3333-3333-333333333333"]}],"bookmarks":[{"id":"11111111-1111-1111-1111-111111111111","url":"https://a.example/","title":"A","summary":"s","note":"n","created":700000000},{"id":"33333333-3333-3333-3333-333333333333","url":"https://b.example/","title":"B","summary":"","note":"","created":700000001}]}"#
 
-        var target = BookmarkLibrary()
-        let own = target.addFolder("朝")
-        target.save([SavedPage(url: url("b"), title: "mine")], in: own)
-        XCTAssertEqual(target.merge(read), 1)
-        XCTAssertEqual(target.folders.count, 2)
-        XCTAssertEqual(target.bookmarks(in: own).map(\.title), ["mine", "a"])
-        XCTAssertEqual(target.merge(read), 0)
+    func testWhatWasStoredBeforeStillOpens() throws {
+        let library = try JSONDecoder().decode(BookmarkLibrary.self, from: Data(old.utf8))
+        XCTAssertEqual(library.folders(in: nil).map(\.name), ["あとで整理", "朝"])
+        XCTAssertEqual(library.bookmarks(in: library.folders[1].id).map(\.title), ["B"])
+        XCTAssertEqual(library.bookmarks.first?.note, "n")
+        XCTAssertEqual(try JSONDecoder().decode(BookmarkLibrary.self, from: JSONEncoder().encode(library)), library)
+        // An exported file of that time says its dates in words.
+        let file = old.replacingOccurrences(of: "700000000", with: #""2023-01-01T00:00:00Z""#).replacingOccurrences(of: "700000001", with: #""2023-01-02T00:00:00Z""#)
+        var fresh = BookmarkLibrary()
+        XCTAssertEqual(fresh.follow(try BookmarkPlan(Data(file.utf8)), anew: true), 2)
+        XCTAssertEqual(fresh.bookmark(for: URL(string: "https://a.example/"))?.summary, "s")
+    }
+
+    func testAFileArrangedElsewhere() throws {
+        var library = try JSONDecoder().decode(BookmarkLibrary.self, from: Data(old.utf8))
+        let known = library.bookmark(for: URL(string: "https://b.example/"))?.id
+        let plan = try BookmarkPlan(Data(#"[{"folder":"数学","items":[{"folder":"解析","items":[{"title":"新しい名前","url":"https://b.example/"},{"title":"C","url":"https://c.example/"}]}]},{"folder":"朝","items":[{"title":"別","url":"https://b.example/"}]}]"#.utf8))
+        XCTAssertEqual([plan.addresses.count, plan.folderCount, library.missing(in: plan)], [2, 3, 1])
+        XCTAssertEqual(library.follow(plan, anew: true), 1)
+        XCTAssertEqual(library.outline.map(\.folder.name), ["あとで整理", "数学", "解析", "朝"])
+        XCTAssertEqual(library.outline.map(\.depth), [0, 0, 1, 0])
+        XCTAssertEqual(library.bookmark(for: URL(string: "https://b.example/"))?.id, known)
+        XCTAssertEqual(library.bookmark(for: URL(string: "https://b.example/"))?.title, "新しい名前")
+        XCTAssertEqual(library.bookmarks(in: BookmarkLibrary.inboxID).map(\.title), ["A"])
+        let again = library
+        library.follow(try BookmarkPlan(library.plan().json()), anew: true)
+        XCTAssertEqual(library.bookmarks, again.bookmarks)
+        XCTAssertEqual(library.plan().items, again.plan().items)
     }
 
     func testMovingItems() {

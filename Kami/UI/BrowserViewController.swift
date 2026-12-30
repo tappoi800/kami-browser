@@ -490,7 +490,7 @@ final class BrowserViewController: UIViewController {
     private func settle(_ id: UUID) {
         guard browser.library.bookmark(id) != nil else { return }
         browser.settle(id)
-        let names = browser.library.folders(of: id).map(\.name).joined(separator: "、")
+        let names = browser.library.folders(of: id).map { browser.library.path(of: $0.id) }.joined(separator: "、")
         browser.notices.send(.init(text: "\(names) に入れました"))
     }
 

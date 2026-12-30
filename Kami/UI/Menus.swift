@@ -1,5 +1,4 @@
 import SwiftUI
-import UniformTypeIdentifiers
 
 /// ☰: things used now and then.
 struct MainMenu: View {
@@ -162,10 +161,9 @@ struct HistoryView: View {
 struct SettingsView: View {
     @EnvironmentObject private var browser: Browser
     @EnvironmentObject private var profiles: Profiles
-    @State private var exporting = false
+    @State private var exporting: BookmarkExport?
     @State private var importing = false
     @State private var clearing = false
-    @State private var coming: Coming?
     @State private var message: String?
 
     var body: some View {
@@ -175,30 +173,11 @@ struct SettingsView: View {
         .solidGround()
         .navigationTitle("設定")
         .navigationBarTitleDisplayMode(.inline)
-        .fileExporter(isPresented: $exporting, document: BookmarkFile(library: browser.library), contentType: .json,
-                      defaultFilename: "ブックマーク") { result in
-            if case .failure(let error) = result { message = error.localizedDescription }
-        }
-        .fileImporter(isPresented: $importing, allowedContentTypes: [.json]) { result in
-            do {
-                let file = try result.get()
-                let open = file.startAccessingSecurityScopedResource()
-                defer { if open { file.stopAccessingSecurityScopedResource() } }
-                coming = Coming(library: try BookmarkLibrary.read(Data(contentsOf: file)))
-            } catch { message = "読み込めませんでした。このアプリで書き出したJSONを選んでください。" }
-        }
-        .sheet(item: $coming) { coming in
-            ImportView(library: coming.library) { message = $0 }.environmentObject(browser)
-        }
+        .bookmarkFiles(exporting: $exporting, importing: $importing)
         .confirmationDialog("サイトのデータを消しますか？", isPresented: $clearing, titleVisibility: .visible) {
             Button("消す", role: .destructive) { Task { await browser.clearSiteData(); message = "消しました。" } }
         }
         .alert(message ?? "", isPresented: Binding(get: { message != nil }, set: { if !$0 { message = nil } })) { Button("OK") {} }
-    }
-
-    private struct Coming: Identifiable {
-        let id = UUID()
-        var library: BookmarkLibrary
     }
 
     @ViewBuilder private var parts: some View {
@@ -216,11 +195,9 @@ struct SettingsView: View {
                 Text("強いブロックでは、同じサイトの中だけ移動できます。URL欄の盾で、タブごとに切り替えられます。")
             }
             Section("ブックマーク") {
-                Button("JSONに書き出す") { exporting = true }
+                Button("JSONに書き出す") { exporting = .init() }
                 Button("JSONを読み込む") { importing = true }
-                if browser.canUndoReplace {
-                    Button("入れ替える前のブックマークに戻す") { browser.undoReplace(); message = "元に戻しました。" }
-                }
+                NavigationLink("前の状態に戻す") { BackupsView() }
             }
             Section("サイトごとの設定") {
                 NavigationLink("消した項目") { HiddenView() }
@@ -237,77 +214,6 @@ struct SettingsView: View {
     static var version: String {
         let info = Bundle.main.infoDictionary ?? [:]
         return "\(info["CFBundleShortVersionString"] ?? "") (\(info["CFBundleVersion"] ?? ""))"
-    }
-}
-
-/// What to do with bookmarks from a file. Adding comes first; replacing needs a long press.
-struct ImportView: View {
-    var library: BookmarkLibrary
-    var done: (String) -> Void
-    @EnvironmentObject private var browser: Browser
-    @Environment(\.dismiss) private var dismiss
-    @State private var replacing = false
-    @State private var held: CGFloat = 0
-
-    var body: some View {
-        let new = library.bookmarks.count, old = browser.library.bookmarks.count
-        VStack(alignment: .leading, spacing: 16) {
-            Text("\(new)件のブックマーク").font(.title3.bold())
-            if replacing {
-                Text("今ある\(old)件が消えて、ファイルの\(new)件に入れ替わります。").fontWeight(.semibold)
-                Text("直前の状態は残しておくので、設定から元に戻せます。").font(.subheadline).foregroundStyle(.secondary)
-                Text("2秒押し続けて入れ替え")
-                    .fontWeight(.semibold).foregroundStyle(.white).frame(maxWidth: .infinity).frame(height: 50)
-                    .background {
-                        GeometryReader { box in
-                            ZStack(alignment: .leading) {
-                                Color.red.opacity(0.55)
-                                Color.red.frame(width: box.size.width * held)
-                            }
-                        }
-                    }
-                    .clipShape(Capsule())
-                    .onLongPressGesture(minimumDuration: 2, maximumDistance: 60) {
-                        browser.replaceBookmarks(with: library)
-                        done("\(new)件に入れ替えました。設定の「入れ替える前のブックマークに戻す」で戻せます。")
-                        dismiss()
-                    } onPressingChanged: { pressing in
-                        withAnimation(pressing ? .linear(duration: 2) : .easeOut(duration: 0.2)) { held = pressing ? 1 : 0 }
-                    }
-                    .accessibilityAddTraits(.isButton).accessibilityIdentifier("replace-bookmarks")
-                Button("戻る") { replacing = false }
-            } else {
-                Button {
-                    let added = browser.importBookmarks(library)
-                    done("\(added)件を追加しました。")
-                    dismiss()
-                } label: { Text("今のものに追加").fontWeight(.semibold).frame(maxWidth: .infinity).frame(height: 36) }
-                    .buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
-                Text("今のブックマークはそのまま残ります。").font(.subheadline).foregroundStyle(.secondary)
-                Button("全部入れ替え", role: .destructive) { replacing = true }.padding(.top, 8)
-            }
-            Spacer()
-            Button("やめる") { dismiss() }
-        }
-        .padding(22).padding(.top, 10)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.page.ignoresSafeArea())
-        .presentationDetents([.medium])
-        .presentationDragIndicator(.visible)
-    }
-}
-
-struct BookmarkFile: FileDocument {
-    static let readableContentTypes: [UTType] = [.json]
-    var library: BookmarkLibrary
-
-    init(library: BookmarkLibrary) { self.library = library }
-    init(configuration: ReadConfiguration) throws {
-        library = try BookmarkLibrary.read(configuration.file.regularFileContents ?? Data())
-    }
-
-    func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
-        FileWrapper(regularFileWithContents: try library.exported())
     }
 }
 
