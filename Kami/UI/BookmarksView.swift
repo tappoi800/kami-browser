@@ -148,33 +148,37 @@ struct FolderView: View {
     private func list(_ folders: [Folder], _ marks: [Bookmark]) -> some View {
         List {
             if !choosing {
-                ForEach(folders) { link($0) }
+                ForEach(folders) { link($0).listRowInsets(Self.slim) }
                     .onMove { browser.moveFolders(in: id, from: $0, to: $1) }
             }
             ForEach(marks) { mark in
                 Button { press(mark) } label: {
-                    HStack(spacing: 12) {
+                    HStack(spacing: 10) {
                         if choosing {
                             let on = chosen.contains(mark.id)
-                            Image(systemName: on ? "checkmark.circle.fill" : "circle").foregroundStyle(on ? Color.accent : .secondary).font(.system(size: 22))
+                            Image(systemName: on ? "checkmark.circle.fill" : "circle").foregroundStyle(on ? Color.accent : .secondary).font(.system(size: 20))
                         }
-                        SiteIcon(image: browser.pictures.image(Pictures.icon(mark.id)), title: mark.title)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(mark.title).fontWeight(.medium).lineLimit(2)
-                            let more = isSearching ? places(of: mark) : mark.note.isEmpty ? mark.summary : mark.note
-                            if !more.isEmpty { Text(more).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
-                            Text(Address.shown(mark.url)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                        SiteIcon(image: browser.pictures.image(Pictures.icon(mark.id)), title: mark.title, size: 24)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(mark.title).font(.subheadline.weight(.medium)).lineLimit(1)
+                            let more = isSearching ? places(of: mark) : mark.note
+                            Text(Address.shown(mark.url) + (more.isEmpty ? "" : "、" + more)).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
                         }
                     }
                 }
                 .foregroundStyle(.primary)
                 .accessibilityAddTraits(chosen.contains(mark.id) ? .isSelected : [])
                 .contextMenu { if !choosing { menu(mark) } }
+                .listRowInsets(Self.slim)
             }
             .onMove(perform: isSearching || choosing || id == nil ? nil : { from, to in if let id { browser.moveItems(in: id, from: from, to: to) } })
         }
         .listStyle(.plain)
+        .environment(\.defaultMinListRowHeight, 40)
     }
+
+    /// Many rows on one screen.
+    private static let slim = EdgeInsets(top: 5, leading: 16, bottom: 5, trailing: 16)
 
     private func cards(_ folders: [Folder], _ marks: [Bookmark]) -> some View {
         ScrollView {
@@ -213,9 +217,9 @@ struct FolderView: View {
         let inside = browser.library.folders(in: folder.id).count
         return NavigationLink(value: folder.id) {
             Label {
-                VStack(alignment: .leading) {
-                    Text(folder.name).fontWeight(.medium)
-                    Text((inside > 0 ? "フォルダ\(inside)個、" : "") + "\(folder.items.count)件").font(.caption).foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(folder.name).font(.subheadline.weight(.medium)).lineLimit(1)
+                    Text((inside > 0 ? "フォルダ\(inside)個、" : "") + "\(folder.items.count)件").font(.caption2).foregroundStyle(.secondary)
                 }
             } icon: { Image(systemName: folder.id == BookmarkLibrary.inboxID ? "tray" : "folder").foregroundStyle(.secondary) }
                 .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
@@ -246,6 +250,13 @@ struct FolderView: View {
     }
 
     @ViewBuilder private func menu(_ mark: Bookmark) -> some View {
+        // The whole title: the row shows one line of it.
+        Section(mark.title) {
+            Button("URLをコピー", systemImage: "doc.on.doc") {
+                UIPasteboard.general.url = mark.url
+                browser.notices.send(.init(text: "URLをコピーしました"))
+            }
+        }
         Button("今のグループで開く", systemImage: "plus.square.on.square") { open(mark, inGroup: true) }
         Button("右端に開く", systemImage: "plus") { open(mark) }
         Button("フォルダを選ぶ", systemImage: "folder") {
