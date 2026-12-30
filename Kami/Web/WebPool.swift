@@ -1,11 +1,16 @@
+import Combine
 import UIKit
 import WebKit
 
 /// Keeps a few pages live and puts the others to sleep. A sleeping page remembers its history and place.
 @MainActor
 final class WebPool {
-    /// How many pages stay live besides the one on screen.
-    static let limit = 6
+    /// How many pages stay live besides the one on screen. Fewer once memory was short.
+    private var limit = 12
+    private var kept: Set<UUID> = []
+    private var warning: AnyCancellable?
+    /// Where pages load on that nobody looks at.
+    let behind = Behind()
 
     weak var delegate: WebTabDelegate? { didSet { live.values.forEach { $0.delegate = delegate } } }
     private var live: [UUID: WebTab] = [:]
@@ -19,6 +24,9 @@ final class WebPool {
         self.vault = vault
         self.sites = sites
         self.downloads = downloads
+        warning = NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification).sink { [weak self] _ in
+            MainActor.assumeIsolated { self?.memoryIsShort() }
+        }
     }
 
     private func addScripts(to controller: WKUserContentController) {
@@ -58,7 +66,11 @@ final class WebPool {
 
     /// The page of a tab, woken if it was asleep.
     func page(for tab: Tab) -> WebTab {
-        if let page = live[tab.id] { page.lastShown = Date(); return page }
+        if let page = live[tab.id] {
+            page.lastShown = Date()
+            page.comeBack()
+            return page
+        }
         let page = WebTab(id: tab.id, configuration: configuration())
         page.delegate = delegate
         page.downloadFolder = downloads
@@ -89,13 +101,22 @@ final class WebPool {
         live[page.id] = page
     }
 
-    func trim(keeping ids: Set<UUID>) {
-        let spare = live.values.filter { !ids.contains($0.id) && !$0.isBusy }.sorted { $0.lastShown > $1.lastShown }
-        for page in spare.dropFirst(Self.limit) {
+    func trim(keeping ids: Set<UUID>, loading: Bool = true) {
+        kept = ids
+        // Left before it was there: it loads on out of sight.
+        for page in live.values where loading && !ids.contains(page.id) && !page.isGone && page.webView.isLoading { behind.take(page) }
+        let spare = live.values.filter { !ids.contains($0.id) && !$0.isBusy && !behind.holds($0.id) }.sorted { $0.lastShown > $1.lastShown }
+        for page in spare.dropFirst(limit) {
             saveState(page)
             page.webView.removeFromSuperview()
             live[page.id] = nil
         }
+    }
+
+    private func memoryIsShort() {
+        limit = max(2, limit / 2)
+        behind.closeAll()
+        trim(keeping: kept, loading: false)
     }
 
     func saveStates() { live.values.forEach(saveState) }
@@ -107,6 +128,7 @@ final class WebPool {
 
     /// Ends every live page. Their tabs stay.
     func closeAll() {
+        behind.closeAll()
         for page in live.values {
             page.delegate = nil
             page.webView.stopLoading()
@@ -124,6 +146,7 @@ final class WebPool {
     }
 
     func forget(_ id: UUID) {
+        behind.close(id)
         if let page = live.removeValue(forKey: id) {
             page.delegate = nil
             page.webView.stopLoading()

@@ -296,6 +296,7 @@ final class BrowserViewController: UIViewController {
         for page in pages.compactMap({ $0 }) {
             addRefresh(to: page)
             page.webView.pageZoom = CGFloat(browser.settings.zoom) / 100
+            page.wasSeen = true
         }
         stage.show(pages.map { $0?.webView }, active: ids.firstIndex(of: browser.session.currentID) ?? 0)
         if !same {
