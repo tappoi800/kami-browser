@@ -7,6 +7,8 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
     func application(_ application: UIApplication, didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
         // What a locked profile showed or handed on the last time.
         try? FileManager.default.removeItem(at: Browser.passingFolder)
+        // Up to 0.8.1 the icons of bookmarks passed through it, open on the disk.
+        URLCache.shared.removeAllCachedResponses()
         return true
     }
 }

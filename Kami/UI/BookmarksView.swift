@@ -29,6 +29,7 @@ struct FolderView: View {
     @State private var opening: UUID?
     @State private var exporting: BookmarkExport?
     @State private var importing = false
+    @State private var lacking: [Bookmark] = []
 
     private enum Naming { case new, folder(UUID), mark(UUID) }
 
@@ -62,7 +63,13 @@ struct FolderView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { tools(marks) }
         // At the bottom, where the thumb is.
-        .safeAreaInset(edge: .bottom) { if choosing { choice(marks) } else { openAll(marks) } }
+        .safeAreaInset(edge: .bottom) {
+            VStack(spacing: 6) {
+                LooksBar(looks: browser.looks)
+                if choosing { choice(marks) } else { openAll(marks) }
+            }
+        }
+        .modifier(LooksQuestion(lacking: $lacking))
         .onChange(of: words) { chosen = [] }
         .sheet(item: $moving) { moving in
             FolderTree(title: moving.folder == nil ? "\(moving.marks.count)件の移動先" : "フォルダの移動先", moving: moving.folder) { place in
@@ -107,6 +114,11 @@ struct FolderView: View {
                     Button("まとめて選ぶ", systemImage: "checkmark.circle") { choosing = true }.disabled(marks.isEmpty)
                     Button(browser.settings.bookmarkCards ? "リスト表示" : "カード表示",
                            systemImage: browser.settings.bookmarkCards ? "list.bullet" : "square.grid.2x2") { browser.settings.bookmarkCards.toggle() }
+                    Button("サムネをまとめて取る", systemImage: "photo.on.rectangle") {
+                        lacking = browser.looks.lacking(browser.library.everything(in: id))
+                        if lacking.isEmpty { browser.notices.send(.init(text: "サムネはもうそろっています")) }
+                    }
+                    .disabled(browser.looks.isWorking)
                     Divider()
                     Button(id == nil ? "JSONに書き出す" : "このフォルダをJSONに書き出す", systemImage: "square.and.arrow.up") { exporting = .init(folder: id) }
                     if id == nil { Button("JSONを読み込む", systemImage: "square.and.arrow.down") { importing = true } }
@@ -158,8 +170,8 @@ struct FolderView: View {
                             let on = chosen.contains(mark.id)
                             Image(systemName: on ? "checkmark.circle.fill" : "circle").foregroundStyle(on ? Color.accent : .secondary).font(.system(size: 20))
                         }
-                        SiteIcon(image: browser.pictures.image(Pictures.icon(mark.id)), title: mark.title, size: 24)
-                        VStack(alignment: .leading, spacing: 1) {
+                        look(mark)
+                        VStack(alignment: .leading, spacing: 2) {
                             Text(mark.title).font(.subheadline.weight(.medium)).lineLimit(1)
                             let more = isSearching ? places(of: mark) : mark.note
                             Text(Address.shown(mark.url) + (more.isEmpty ? "" : "、" + more)).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
@@ -174,11 +186,21 @@ struct FolderView: View {
             .onMove(perform: isSearching || choosing || id == nil ? nil : { from, to in if let id { browser.moveItems(in: id, from: from, to: to) } })
         }
         .listStyle(.plain)
-        .environment(\.defaultMinListRowHeight, 40)
+        .environment(\.defaultMinListRowHeight, 48)
     }
 
-    /// Many rows on one screen.
-    private static let slim = EdgeInsets(top: 5, leading: 16, bottom: 5, trailing: 16)
+    /// Many rows on one screen, with some air between them.
+    private static let slim = EdgeInsets(top: 9, leading: 16, bottom: 9, trailing: 16)
+
+    /// The page's own picture tells pages of one site apart; its icon does not.
+    @ViewBuilder private func look(_ mark: Bookmark) -> some View {
+        if let image = browser.pictures.image(Pictures.bookmark(mark.id)) {
+            Thumbnail(image: image, title: mark.title).frame(width: 36, height: 36)
+                .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous)).accessibilityHidden(true)
+        } else {
+            SiteIcon(image: browser.pictures.image(Pictures.icon(mark.id)), title: mark.title, size: 36)
+        }
+    }
 
     private func cards(_ folders: [Folder], _ marks: [Bookmark]) -> some View {
         ScrollView {
@@ -217,7 +239,7 @@ struct FolderView: View {
         let inside = browser.library.folders(in: folder.id).count
         return NavigationLink(value: folder.id) {
             Label {
-                VStack(alignment: .leading, spacing: 1) {
+                VStack(alignment: .leading, spacing: 2) {
                     Text(folder.name).font(.subheadline.weight(.medium)).lineLimit(1)
                     Text((inside > 0 ? "フォルダ\(inside)個、" : "") + "\(folder.items.count)件").font(.caption2).foregroundStyle(.secondary)
                 }
@@ -268,6 +290,40 @@ struct FolderView: View {
             Button("このフォルダから外す", systemImage: "folder.badge.minus") { browser.take(mark.id, outOf: id); browser.settle(mark.id) }
         }
         Button("完全に削除", systemImage: "trash", role: .destructive) { browser.delete(bookmark: mark.id) }
+    }
+}
+
+private struct LooksQuestion: ViewModifier {
+    @Binding var lacking: [Bookmark]
+    @EnvironmentObject private var browser: Browser
+
+    func body(content: Content) -> some View {
+        content
+            .confirmationDialog("\(lacking.count)件のサムネを取りますか？", isPresented: Binding(get: { !lacking.isEmpty }, set: { if !$0 { lacking = [] } }),
+                                titleVisibility: .visible, presenting: lacking) { wanted in
+                Button("取る") { browser.looks.fetch(wanted) }
+            } message: { _ in Text("それぞれのサイトから取ってきます。サイト側には、開いたときと同じような記録が残ります。") }
+    }
+}
+
+/// How far the getting of pictures is.
+private struct LooksBar: View {
+    @ObservedObject var looks: BookmarkLooks
+
+    var body: some View {
+        if let now = looks.progress {
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("サムネを取っています（\(now.done) / \(now.all)）").font(.footnote.weight(.medium)).monospacedDigit()
+                    ProgressView(value: Double(min(now.done, now.all)), total: Double(max(now.all, 1)))
+                }
+                Button("やめる") { looks.stop() }.font(.footnote.weight(.semibold))
+            }
+            .padding(.horizontal, 16).padding(.vertical, 10)
+            .background(Color.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay { RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Color(uiColor: Style.line), lineWidth: 0.5) }
+            .padding(.horizontal, 16).padding(.bottom, 6)
+        }
     }
 }
 

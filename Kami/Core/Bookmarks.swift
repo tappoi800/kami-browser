@@ -68,6 +68,13 @@ struct BookmarkLibrary: Codable, Equatable {
         return names.joined(separator: " › ")
     }
 
+    /// Every bookmark in a folder and all it holds, or everywhere.
+    func everything(in top: UUID?) -> [Bookmark] {
+        guard top != nil else { return bookmarks }
+        let there = Set(outline(of: top).flatMap(\.folder.items))
+        return bookmarks.filter { there.contains($0.id) }
+    }
+
     /// Bookmarks with all of the words in their title, address, note or folders, in a folder and all it holds, or everywhere.
     func find(_ typed: String, in top: UUID? = nil) -> [Bookmark] {
         func plain(_ text: String) -> String { text.precomposedStringWithCompatibilityMapping.lowercased() }
