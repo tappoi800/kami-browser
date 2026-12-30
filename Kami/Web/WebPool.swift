@@ -68,6 +68,7 @@ final class WebPool {
     func page(for tab: Tab) -> WebTab {
         if let page = live[tab.id] {
             page.lastShown = Date()
+            page.hadItsTime = false
             page.comeBack()
             return page
         }
@@ -104,7 +105,7 @@ final class WebPool {
     func trim(keeping ids: Set<UUID>, loading: Bool = true) {
         kept = ids
         // Left before it was there: it loads on out of sight.
-        for page in live.values where loading && !ids.contains(page.id) && !page.isGone && page.webView.isLoading { behind.take(page) }
+        for page in live.values where loading && !ids.contains(page.id) && !page.isGone && !page.hadItsTime && page.webView.isLoading { behind.take(page) }
         let spare = live.values.filter { !ids.contains($0.id) && !$0.isBusy && !behind.holds($0.id) }.sorted { $0.lastShown > $1.lastShown }
         for page in spare.dropFirst(limit) {
             saveState(page)
