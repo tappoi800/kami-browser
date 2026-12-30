@@ -77,6 +77,7 @@ private struct FolderRow: View {
     var folder: Folder
     var symbol: String
     var on = false
+    var depth = 0
 
     var body: some View {
         HStack(spacing: 12) {
@@ -85,6 +86,7 @@ private struct FolderRow: View {
             Spacer()
             Text("\(folder.items.count)件").font(.footnote).foregroundStyle(.secondary)
         }
+        .padding(.leading, CGFloat(min(depth, 6)) * 20)
         .frame(minHeight: 52)
         .contentShape(Rectangle())
         .overlay(alignment: .bottom) { Rectangle().fill(Color(uiColor: Style.line)).frame(height: 0.5) }
@@ -104,11 +106,11 @@ struct FolderPicker: View {
             Text("ブックマークの追加先").font(.headline)
             Text(mark?.title ?? "").font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
             Rows {
-                ForEach(browser.library.folders.filter { $0.id != BookmarkLibrary.inboxID }) { folder in
+                ForEach(browser.library.outline.filter { $0.folder.id != BookmarkLibrary.inboxID }, id: \.folder.id) { folder, depth in
                     let on = folder.items.contains(bookmark)
                     Button {
                         if on { browser.take(bookmark, outOf: folder.id) } else { choose(folder.id) }
-                    } label: { FolderRow(folder: folder, symbol: on ? "checkmark.square.fill" : "square", on: on) }
+                    } label: { FolderRow(folder: folder, symbol: on ? "checkmark.square.fill" : "square", on: on, depth: depth) }
                     .buttonStyle(.plain)
                     .accessibilityAddTraits(on ? .isSelected : [])
                 }
@@ -162,8 +164,8 @@ struct GroupSaver: View {
                 Button("新規作成", action: create).buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
             }
             Rows {
-                ForEach(browser.library.folders) { folder in
-                    Button { save(folder.id) } label: { FolderRow(folder: folder, symbol: "folder") }
+                ForEach(browser.library.outline, id: \.folder.id) { folder, depth in
+                    Button { save(folder.id) } label: { FolderRow(folder: folder, symbol: "folder", depth: depth) }
                         .buttonStyle(.plain)
                 }
             }

@@ -122,8 +122,8 @@ final class Browser: ObservableObject {
         let tabs = Set(session.allTabs.map(\.id))
         pool.sweep(keeping: tabs)
         var names = Set(tabs.map { Pictures.tab($0) })
-        let before = vault.read(Self.replaced).flatMap { try? JSONDecoder().decode(BookmarkLibrary.self, from: $0) }
-        for mark in library.bookmarks + (before?.bookmarks ?? []) { names.insert(Pictures.bookmark(mark.id)); names.insert(Pictures.icon(mark.id)) }
+        takeOldBackup()
+        for mark in library.bookmarks + backups.flatMap(\.library.bookmarks) { names.insert(Pictures.bookmark(mark.id)); names.insert(Pictures.icon(mark.id)) }
         pictures.sweep(keeping: names)
     }
 
@@ -176,12 +176,8 @@ final class Browser: ObservableObject {
     }
 
     private func changeLibrary(_ body: (inout BookmarkLibrary) -> Void) {
-        let before = Set(library.bookmarks.map(\.id))
+        // Pictures of deleted ones go at the next start: until then the bookmarks can come back.
         body(&library)
-        for gone in before.subtracting(library.bookmarks.map(\.id)) {
-            pictures.remove(Pictures.bookmark(gone))
-            pictures.remove(Pictures.icon(gone))
-        }
         save("bookmarks.json", library)
     }
 
@@ -261,6 +257,8 @@ final class Browser: ObservableObject {
     func pageFinished(_ page: WebTab) {
         guard let url = page.webView.url else { return }
         changeHistory { $0.add(url: url, title: page.webView.title ?? "") }
+        // One that came from a file has no picture yet: it gets its look when it is first opened.
+        if page.id == session.currentID, let mark = library.bookmark(for: url), !pictures.holds(Pictures.bookmark(mark.id)) { keepLook(of: page, for: mark.id) }
         if let goal = goals.removeValue(forKey: page.id) {
             page.webView.evaluateJavaScript(PageScript.show(goal.words, line: goal.line), in: nil, in: .kami) { _ in }
         }
@@ -492,17 +490,40 @@ final class Browser: ObservableObject {
     func settle(_ id: UUID) { changeLibrary { $0.settle(id) } }
     func put(_ id: UUID, in folder: UUID) { changeLibrary { $0.put(id, in: folder) } }
     func take(_ id: UUID, outOf folder: UUID) { changeLibrary { $0.take(id, outOf: folder) } }
-    func delete(bookmark id: UUID) { changeLibrary { $0.delete(bookmark: id) } }
+    func delete(bookmark id: UUID) { delete(bookmarks: [id]) }
+    func delete(bookmarks ids: Set<UUID>) {
+        changeLibrary(saying: ids.count == 1 ? "削除しました" : "\(ids.count)件を削除しました") { $0.delete(bookmarks: ids) }
+    }
+    func move(bookmarks ids: [UUID], outOf top: UUID?, to folder: UUID) {
+        let name = library.folder(folder)?.name ?? ""
+        changeLibrary(saying: "\(ids.count)件を「\(name)」に移しました") { $0.move(ids, outOf: top, to: folder) }
+    }
+    func move(folder id: UUID, into parent: UUID?) {
+        changeLibrary(saying: "フォルダを移しました") { $0.move(folder: id, into: parent) }
+    }
+
+    /// Done at once, with a way back.
+    private func changeLibrary(saying text: String, _ body: (inout BookmarkLibrary) -> Void) {
+        let before = library
+        changeLibrary(body)
+        let after = library
+        notices.send(Notice(text: text, action: "元に戻す") { [weak self] in
+            guard let self else { return }
+            guard library == after else { return notices.send(Notice(text: "そのあとに変更があったので、戻せませんでした")) }
+            changeLibrary { $0 = before }
+        })
+    }
+
     func update(bookmark id: UUID, _ change: (inout Bookmark) -> Void) { changeLibrary { $0.update(id, change) } }
-    func delete(folder id: UUID) { changeLibrary { $0.delete(folder: id) } }
+    func delete(folder id: UUID) { changeLibrary(saying: "フォルダを削除しました") { $0.delete(folder: id) } }
     func rename(folder id: UUID, to name: String) { changeLibrary { $0.rename(folder: id, to: name) } }
-    func moveFolders(from: IndexSet, to: Int) { changeLibrary { $0.moveFolders(from: from, to: to) } }
+    func moveFolders(in parent: UUID?, from: IndexSet, to: Int) { changeLibrary { $0.moveFolders(in: parent, from: from, to: to) } }
     func moveItems(in folder: UUID, from: IndexSet, to: Int) { changeLibrary { $0.moveItems(in: folder, from: from, to: to) } }
 
     @discardableResult
-    func addFolder(_ name: String) -> UUID {
+    func addFolder(_ name: String, in parent: UUID? = nil) -> UUID {
         var id = UUID()
-        changeLibrary { id = $0.addFolder(name) }
+        changeLibrary { id = $0.addFolder(name, in: parent) }
         return id
     }
 
@@ -520,30 +541,56 @@ final class Browser: ObservableObject {
         notices.send(Notice(text: "「\(name)」に保存しました", action: "タブも閉じる") { [weak self] in self?.close(group: id) })
     }
 
-    func importBookmarks(_ other: BookmarkLibrary) -> Int {
+    // MARK: Bookmarks from files, and the way back
+
+    struct Backup: Identifiable {
+        var id: String
+        var date: Date
+        var library: BookmarkLibrary
+    }
+
+    private static let backupsKept = 5
+    private var backupVault: Vault { vault.inside("bookmark-backups") }
+
+    /// Newest first. Sealed like everything else in a locked profile.
+    var backups: [Backup] {
+        let vault = backupVault
+        return vault.names.reversed().compactMap { name in
+            guard let stamp = Double(name.replacingOccurrences(of: ".json", with: "")), let data = vault.read(name),
+                  let library = try? JSONDecoder().decode(BookmarkLibrary.self, from: data) else { return nil }
+            return Backup(id: name, date: Date(timeIntervalSince1970: stamp / 1000), library: library)
+        }
+    }
+
+    /// The bookmarks as they are now, set aside. Nothing is changed where this fails.
+    private func backUp() throws {
+        let vault = backupVault
+        // Always 13 digits, so that names stand in the order of time.
+        try vault.write(JSONEncoder().encode(library), as: "\(Int(Date().timeIntervalSince1970 * 1000)).json")
+        for name in vault.names.dropLast(Self.backupsKept) { vault.remove(name) }
+    }
+
+    /// Bookmarks as a file has them. Returns how many were new.
+    func follow(_ plan: BookmarkPlan, anew: Bool) throws -> Int {
+        try backUp()
         var new = 0
-        changeLibrary { new = $0.merge(other) }
+        changeLibrary { new = $0.follow(plan, anew: anew) }
         return new
     }
 
-    /// Puts other bookmarks in the place of all there are. What was here is kept for `undoReplace`.
-    func replaceBookmarks(with other: BookmarkLibrary) {
-        if let data = try? JSONEncoder().encode(library) { try? vault.write(data, as: Self.replaced) }
-        var clean = BookmarkLibrary()
-        clean.merge(other)
-        library = clean
+    /// What is here now is set aside as well: this too can be taken back.
+    func restore(_ backup: Backup) throws {
+        try backUp()
+        library = backup.library
         save("bookmarks.json", library)
-        objectWillChange.send()
     }
 
-    private static let replaced = "bookmarks-before.json"
-    var canUndoReplace: Bool { vault.holds(Self.replaced) }
-
-    func undoReplace() {
-        guard let data = vault.read(Self.replaced), let old = try? JSONDecoder().decode(BookmarkLibrary.self, from: data) else { return }
-        vault.remove(Self.replaced)
-        library = old
-        save("bookmarks.json", library)
+    /// Until 0.7.1 there was one such file.
+    private func takeOldBackup() {
+        let old = "bookmarks-before.json"
+        guard vault.holds(old) else { return }
+        let at = (try? FileManager.default.attributesOfItem(atPath: vault.file(old).path)[.modificationDate]) as? Date ?? Date()
+        try? FileManager.default.moveItem(at: vault.file(old), to: backupVault.file("\(Int(at.timeIntervalSince1970 * 1000)).json"))
     }
 
     /// Adds what a copy from iCloud holds. An unused profile takes over its tabs too.

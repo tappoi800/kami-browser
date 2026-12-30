@@ -86,16 +86,36 @@ final class ProfileTests: XCTestCase {
         XCTAssertEqual(profiles.list.count, 2)
     }
 
-    func testReplacingBookmarksCanBeUndone() {
-        let browser = Browser(vault: Vault(folder: folder), sites: .nonPersistent())
-        _ = browser.bookmark(url: URL(string: "https://old.example")!, title: "Old", page: nil)
-        var other = BookmarkLibrary()
-        other.settle(other.add(url: URL(string: "https://new.example")!, title: "New"))
-        browser.replaceBookmarks(with: other)
-        XCTAssertEqual(browser.library.bookmarks.map(\.title), ["New"])
-        browser.undoReplace()
-        XCTAssertEqual(browser.library.bookmarks.map(\.title), ["Old"])
-        XCTAssertFalse(browser.canUndoReplace)
+    func testTakingInAFileCanBeUndone() throws {
+        for key in [nil, SymmetricKey(size: .bits256)] {
+            let vault = Vault(folder: folder.appendingPathComponent(UUID().uuidString), key: key)
+            let browser = Browser(vault: vault, sites: .nonPersistent(), isLocked: key != nil)
+            _ = browser.bookmark(url: URL(string: "https://old.example")!, title: "Old", page: nil)
+            let plan = try BookmarkPlan(Data(#"[{"folder":"New","items":[{"title":"New","url":"https://new.example"}]}]"#.utf8))
+            XCTAssertEqual(try browser.follow(plan, anew: true), 1)
+            XCTAssertEqual(browser.library.bookmarks.map(\.title), ["Old", "New"])
+            browser.saveNow()
+
+            let again = Browser(vault: vault, sites: .nonPersistent(), isLocked: key != nil)
+            XCTAssertEqual(again.library.folders.map(\.name), ["あとで整理", "New"])
+            try again.restore(XCTUnwrap(again.backups.first))
+            XCTAssertEqual(again.library.bookmarks.map(\.title), ["Old"])
+            XCTAssertEqual(again.backups.count, 2)
+            for name in vault.inside("bookmark-backups").names {
+                let raw = try Data(contentsOf: vault.inside("bookmark-backups").file(name))
+                XCTAssertEqual(raw.range(of: Data("old.example".utf8)) == nil, key != nil)
+            }
+            for _ in 0..<7 { _ = try again.follow(plan, anew: false); Thread.sleep(forTimeInterval: 0.005) }
+            XCTAssertEqual(again.backups.count, 5)
+        }
+    }
+
+    func testTheOneBackupOfBeforeIsKept() throws {
+        let vault = Vault(folder: folder.appendingPathComponent("before"))
+        var library = BookmarkLibrary()
+        library.settle(library.add(url: URL(string: "https://a.example")!, title: "A"))
+        try vault.write(JSONEncoder().encode(library), as: "bookmarks-before.json")
+        XCTAssertEqual(Browser(vault: vault, sites: .nonPersistent()).backups.map(\.library), [library])
     }
 
     func testTwoPages() {
