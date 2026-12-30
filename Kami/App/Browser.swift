@@ -70,6 +70,12 @@ final class Browser: ObservableObject {
         }
         return looks
     }()
+    /// The bookmark folders that are open, one in the other, and those shown as one list with all in them.
+    /// Never written down: gone when the profile locks or the app ends.
+    @Published var openFolders: [UUID] = []
+    @Published private(set) var gathered: Set<UUID> = []
+    /// The first row on screen of each folder.
+    var rows: [UUID: UUID] = [:]
     /// What to go to on a page once it is there.
     private var goals: [UUID: (words: [String], line: String)] = [:]
 
@@ -190,6 +196,7 @@ final class Browser: ObservableObject {
         // Pictures of deleted ones go at the next start: until then the bookmarks can come back.
         body(&library)
         save("bookmarks.json", library)
+        leaveLostFolders()
     }
 
     private func changeHistory(_ body: (inout History) -> Void) {
@@ -382,13 +389,35 @@ final class Browser: ObservableObject {
 
     func openFolder(_ id: UUID) {
         guard let folder = library.folder(id) else { return }
-        let marks = library.bookmarks(in: id)
+        let marks = bookmarks(shownIn: id)
         var first: UUID?
         change { first = $0.openTogether(marks.map { SavedPage(url: $0.url, title: $0.title) }, name: folder.name) }
         guard let first, let group = session.group(of: first) else { return }
         for (tab, mark) in zip(group.tabs, marks) { pictures.copy(Pictures.bookmark(mark.id), to: Pictures.tab(tab.id)) }
         select(first)
         if marks.count > 1 { notices.send(Notice(text: "\(marks.count)個を1つのグループで開きました")) }
+    }
+
+    // MARK: The place in the bookmarks
+
+    func gather(_ folder: UUID, _ on: Bool) {
+        if on { gathered.insert(folder) } else { gathered.remove(folder) }
+        rows[folder] = nil
+    }
+
+    func bookmarks(shownIn folder: UUID) -> [Bookmark] {
+        gathered.contains(folder) ? library.gathered(in: folder).map(\.mark) : library.bookmarks(in: folder)
+    }
+
+    func forgetPlace() {
+        openFolders = []
+        gathered = []
+        rows = [:]
+    }
+
+    /// A folder that is gone cannot stay open.
+    private func leaveLostFolders() {
+        if let lost = openFolders.firstIndex(where: { library.folder($0) == nil }) { openFolders.removeSubrange(lost...) }
     }
 
     // MARK: Going back
@@ -595,6 +624,7 @@ final class Browser: ObservableObject {
         try backUp()
         library = backup.library
         save("bookmarks.json", library)
+        leaveLostFolders()
     }
 
     /// Until 0.7.1 there was one such file.

@@ -75,6 +75,21 @@ struct BookmarkLibrary: Codable, Equatable {
         return bookmarks.filter { there.contains($0.id) }
     }
 
+    /// All that lies in a folder and the folders in it, as one list: folder after folder from the top, each once, and what lies
+    /// in the folder itself last, as on its own page. With the way to the folder where it stands, seen from the first one.
+    func gathered(in top: UUID) -> [(mark: Bookmark, place: String)] {
+        let inside = Dictionary(grouping: folders.filter { $0.parent != nil }, by: { $0.parent! })
+        let byID = Dictionary(bookmarks.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        var result: [(Bookmark, String)] = [], had: Set<UUID> = [], been: Set<UUID> = []
+        func take(_ folder: Folder, _ way: [String]) {
+            guard been.insert(folder.id).inserted else { return }
+            for one in inside[folder.id] ?? [] { take(one, way + [one.name]) }
+            for id in folder.items { if let mark = byID[id], had.insert(id).inserted { result.append((mark, way.joined(separator: " › "))) } }
+        }
+        if let folder = folder(top) { take(folder, []) }
+        return result
+    }
+
     /// Bookmarks with all of the words in their title, address, note or folders, in a folder and all it holds, or everywhere.
     func find(_ typed: String, in top: UUID? = nil) -> [Bookmark] {
         func plain(_ text: String) -> String { text.precomposedStringWithCompatibilityMapping.lowercased() }

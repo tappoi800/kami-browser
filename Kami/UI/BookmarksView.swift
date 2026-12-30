@@ -2,9 +2,11 @@ import SwiftUI
 
 struct BookmarksView: View {
     @Environment(\.dismiss) private var dismiss
+    @EnvironmentObject private var browser: Browser
 
     var body: some View {
-        NavigationStack {
+        // Where it was the last time, until the profile locks.
+        NavigationStack(path: $browser.openFolders) {
             FolderView(id: nil, leave: { dismiss() })
                 .navigationDestination(for: UUID.self) { FolderView(id: $0, leave: { dismiss() }) }
         }
@@ -29,6 +31,7 @@ struct FolderView: View {
     @State private var opening: UUID?
     @State private var exporting: BookmarkExport?
     @State private var importing = false
+    @State private var watch = RowWatch()
     @State private var lacking: [Bookmark] = []
 
     private enum Naming { case new, folder(UUID), mark(UUID) }
@@ -45,14 +48,23 @@ struct FolderView: View {
     private var isSearching: Bool { !words.trimmingCharacters(in: .whitespaces).isEmpty }
     private var marks: [Bookmark] {
         if isSearching { return browser.library.find(words, in: id) }
-        return id.map { browser.library.bookmarks(in: $0) } ?? []
+        return id.map { browser.bookmarks(shownIn: $0) } ?? []
     }
+    private var isGathered: Bool { id.map(browser.gathered.contains) ?? false }
+    /// Rows remember their place under this, the outermost page too.
+    private static let outermost = UUID()
 
     var body: some View {
-        let marks = marks, folders = isSearching ? [] : browser.library.folders(in: id)
-        Group {
-            if browser.settings.bookmarkCards, !choosing, id != nil || isSearching { cards(folders, marks) } else { list(folders, marks) }
+        let marks = marks, folders = isSearching || isGathered ? [] : browser.library.folders(in: id)
+        ScrollViewReader { reader in
+            Group {
+                if browser.settings.bookmarkCards, !choosing, id != nil || isSearching { cards(folders, marks) } else { list(folders, marks) }
+            }
+            .onAppear { comeBack(to: folders.first?.id ?? marks.first?.id, reader) }
+            .onDisappear { watch.end() }
         }
+        .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { watch.top = $0 }
+        .onChange(of: isSearching || choosing) { _, other in watch.pauses = other }
         .overlay {
             if marks.isEmpty, folders.isEmpty {
                 if isSearching { ContentUnavailableView.search(text: words) } else { ContentUnavailableView("まだ何も入っていません", systemImage: "bookmark") }
@@ -85,6 +97,16 @@ struct FolderView: View {
                             open: { browser.openFolder($0); leave() }, clear: { browser.delete(bookmarks: chosen); endChoice() }))
     }
 
+    private func comeBack(to first: UUID?, _ reader: ScrollViewProxy) {
+        let place = id ?? Self.outermost
+        watch.begin { [weak browser] in browser?.rows[place] = $0 }
+        guard !watch.isBack else { return }
+        watch.isBack = true
+        // At the very top there is nothing to go back to, and the search field stays in view.
+        guard let row = browser.rows[place], row != first else { return }
+        DispatchQueue.main.async { reader.scrollTo(row, anchor: .top) }
+    }
+
     private var title: String { if case .mark = naming { return "ブックマークの名前" } else { return "フォルダの名前" } }
 
     private func decide() {
@@ -112,6 +134,9 @@ struct FolderView: View {
                 Menu {
                     Button("新規フォルダ", systemImage: "folder.badge.plus") { name = ""; naming = .new }
                     Button("まとめて選ぶ", systemImage: "checkmark.circle") { choosing = true }.disabled(marks.isEmpty)
+                    if let id, isGathered || !browser.library.folders(in: id).isEmpty {
+                        Toggle("まとめて見る", systemImage: "rectangle.stack", isOn: Binding(get: { isGathered }, set: { browser.gather(id, $0) }))
+                    }
                     Button(browser.settings.bookmarkCards ? "リスト表示" : "カード表示",
                            systemImage: browser.settings.bookmarkCards ? "list.bullet" : "square.grid.2x2") { browser.settings.bookmarkCards.toggle() }
                     Button("サムネをまとめて取る", systemImage: "photo.on.rectangle") {
@@ -158,9 +183,10 @@ struct FolderView: View {
     // MARK: Rows and cards
 
     private func list(_ folders: [Folder], _ marks: [Bookmark]) -> some View {
-        List {
+        let ways = places(of: marks)
+        return List {
             if !choosing {
-                ForEach(folders) { link($0).listRowInsets(Self.slim) }
+                ForEach(folders) { link($0).modifier(Watched(id: $0.id, watch: watch)).listRowInsets(Self.slim) }
                     .onMove { browser.moveFolders(in: id, from: $0, to: $1) }
             }
             ForEach(marks) { mark in
@@ -173,7 +199,7 @@ struct FolderView: View {
                         look(mark)
                         VStack(alignment: .leading, spacing: 2) {
                             Text(mark.title).font(.subheadline.weight(.medium)).lineLimit(1)
-                            let more = isSearching ? places(of: mark) : mark.note
+                            let more = [ways[mark.id] ?? "", isSearching ? "" : mark.note].filter { !$0.isEmpty }.joined(separator: "、")
                             Text(Address.shown(mark.url) + (more.isEmpty ? "" : "、" + more)).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
                         }
                     }
@@ -181,9 +207,10 @@ struct FolderView: View {
                 .foregroundStyle(.primary)
                 .accessibilityAddTraits(chosen.contains(mark.id) ? .isSelected : [])
                 .contextMenu { if !choosing { menu(mark) } }
+                .modifier(Watched(id: mark.id, watch: watch))
                 .listRowInsets(Self.slim)
             }
-            .onMove(perform: isSearching || choosing || id == nil ? nil : { from, to in if let id { browser.moveItems(in: id, from: from, to: to) } })
+            .onMove(perform: isSearching || choosing || isGathered || id == nil ? nil : { from, to in if let id { browser.moveItems(in: id, from: from, to: to) } })
         }
         .listStyle(.plain)
         .environment(\.defaultMinListRowHeight, 48)
@@ -206,7 +233,7 @@ struct FolderView: View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
                 ForEach(folders) { folder in
-                    link(folder).buttonStyle(.plain).padding(.vertical, 9)
+                    link(folder).buttonStyle(.plain).padding(.vertical, 9).modifier(Watched(id: folder.id, watch: watch)).id(folder.id)
                     Divider()
                 }
             }
@@ -229,6 +256,7 @@ struct FolderView: View {
                     }
                     .buttonStyle(.plain)
                     .contextMenu { menu(mark) }
+                    .modifier(Watched(id: mark.id, watch: watch)).id(mark.id)
                 }
             }
             .padding(16)
@@ -247,7 +275,7 @@ struct FolderView: View {
                 .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
         }
         .contextMenu {
-            Button("全部開く", systemImage: "square.stack") { open(all: folder.id, folder.items.count) }.disabled(folder.items.isEmpty)
+            Button("全部開く", systemImage: "square.stack") { open(all: folder.id, browser.bookmarks(shownIn: folder.id).count) }.disabled(browser.bookmarks(shownIn: folder.id).isEmpty)
             Button("JSONに書き出す", systemImage: "square.and.arrow.up") { exporting = .init(folder: folder.id) }
             if folder.id != BookmarkLibrary.inboxID {
                 Button("名前を変える", systemImage: "pencil") { name = folder.name; naming = .folder(folder.id) }
@@ -257,8 +285,18 @@ struct FolderView: View {
         }
     }
 
-    private func places(of mark: Bookmark) -> String {
-        browser.library.folders(of: mark.id).map { browser.library.path(of: $0.id) }.joined(separator: "、")
+    /// Where each of them lies, when they are not all from this folder.
+    private func places(of marks: [Bookmark]) -> [UUID: String] {
+        if isSearching {
+            var found: [UUID: [String]] = [:]
+            for folder in browser.library.folders where !folder.items.isEmpty {
+                let path = browser.library.path(of: folder.id)
+                folder.items.forEach { found[$0, default: []].append(path) }
+            }
+            return found.mapValues { $0.joined(separator: "、") }
+        }
+        guard let id, isGathered else { return [:] }
+        return Dictionary(browser.library.gathered(in: id).map { ($0.mark.id, $0.place) }, uniquingKeysWith: { a, _ in a })
     }
 
     private func press(_ mark: Bookmark) {
@@ -286,10 +324,56 @@ struct FolderView: View {
         }
         Button("名前を変える", systemImage: "pencil") { name = mark.title; naming = .mark(mark.id) }
         Button("メモを書く", systemImage: "square.and.pencil") { note = mark.note; editing = mark.id }
-        if let id, id != BookmarkLibrary.inboxID, !isSearching {
+        if let id, id != BookmarkLibrary.inboxID, !isSearching, browser.library.folder(id)?.items.contains(mark.id) == true {
             Button("このフォルダから外す", systemImage: "folder.badge.minus") { browser.take(mark.id, outOf: id); browser.settle(mark.id) }
         }
         Button("完全に削除", systemImage: "trash", role: .destructive) { browser.delete(bookmark: mark.id) }
+    }
+}
+
+/// Tells which row stands first, once the list has come to rest. While it slides away nothing is taken down.
+@MainActor
+private final class RowWatch {
+    var top: CGFloat = 0
+    /// The place was looked up once; after that the list itself keeps it.
+    var isBack = false
+    var pauses = false { didSet { rows = pauses ? rows : [:] } }
+    private var rows: [UUID: CGFloat] = [:]
+    private var due = Date.distantPast
+    private var isWaiting = false
+    private var tell: ((UUID) -> Void)?
+
+    func begin(_ tell: @escaping (UUID) -> Void) { self.tell = tell }
+    func end() { tell = nil }
+
+    func moved(_ id: UUID, to y: CGFloat) {
+        rows[id] = y
+        due = Date().addingTimeInterval(0.2)
+        if !isWaiting { wait() }
+    }
+
+    func left(_ id: UUID) { rows[id] = nil }
+
+    private func wait() {
+        isWaiting = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + max(0.02, due.timeIntervalSinceNow)) { [weak self] in
+            guard let self else { return }
+            isWaiting = false
+            if due.timeIntervalSinceNow > 0 { return wait() }
+            guard !pauses, let first = rows.filter({ $0.value >= self.top - 12 }).min(by: { $0.value < $1.value }) else { return }
+            tell?(first.key)
+        }
+    }
+}
+
+private struct Watched: ViewModifier {
+    var id: UUID
+    var watch: RowWatch
+
+    func body(content: Content) -> some View {
+        content
+            .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { watch.moved(id, to: $0) }
+            .onDisappear { watch.left(id) }
     }
 }
 
@@ -361,7 +445,7 @@ private struct Questions: ViewModifier {
             } message: { _ in Text("中のフォルダは1段外へ、ほかのフォルダに入っていないブックマークは「あとで整理」に移ります。") }
             .confirmationDialog("全部開きますか？", isPresented: Binding(get: { opening != nil }, set: { if !$0 { opening = nil } }),
                                 titleVisibility: .visible, presenting: opening) { folder in
-                Button("\(browser.library.folder(folder)?.items.count ?? 0)個のタブで開く") { open(folder) }
+                Button("\(browser.bookmarks(shownIn: folder).count)個のタブで開く") { open(folder) }
             }
             .confirmationDialog("\(count)件を完全に削除しますか？", isPresented: $clearing, titleVisibility: .visible) {
                 Button("\(count)件を削除", role: .destructive, action: clear)

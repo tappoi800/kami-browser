@@ -124,6 +124,8 @@ final class Profiles: ObservableObject {
         used[id] = Date()
         guard id != currentID else { return true }
         open[currentID]?.saveNow()
+        // A locked one keeps its place until it locks, and is then gone with it.
+        if let left = open[currentID], !left.isLocked { left.forgetPlace() }
         currentID = id
         switched.send()
         return true
