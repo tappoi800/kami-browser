@@ -181,4 +181,23 @@ final class DropAimTests: XCTestCase {
         let result = DropAim.aim(card: cell(150, 10), draggedParent: c, draggedOrder: 0, targets: targets(dragging: .tab(t1)))
         XCTAssertEqual(result, .init(spot: .group(b), side: .after))
     }
+
+    func testClosingManyComesBackAsItWas() throws {
+        var s = TabSession()
+        s.select(s.openAtEnd(url("a")))
+        for name in ["b", "c"] { s.openFromCurrent(url(name)) }
+        for name in ["d", "e"] { s.openAtEnd(url(name)) }
+        let before = s.groups, current = s.currentID
+        for ids in [s.allPages, s.others(than: [s.currentID]), s.older(than: 2, keeping: [s.currentID])] {
+            var t = s
+            let entry = try XCTUnwrap(t.close(tabs: ids))
+            XCTAssertEqual(t.closed.count, 1)
+            var read = try JSONDecoder().decode(TabSession.self, from: JSONEncoder().encode(t))
+            let first = try XCTUnwrap(read.reopen(closed: entry))
+            if read.current.url == nil { read.select(first) }
+            XCTAssertEqual(read.groups.map { $0.tabs.map(\.id) }, before.map { $0.tabs.map(\.id) })
+            XCTAssertEqual(read.groups.map(\.id), before.map(\.id))
+            XCTAssertEqual(read.currentID, current)
+        }
+    }
 }

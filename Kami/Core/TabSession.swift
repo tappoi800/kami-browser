@@ -12,6 +12,8 @@ struct Tab: Codable, Identifiable, Equatable {
     var strongBlock = false
     /// Links may leave for other apps from this tab.
     var allowsApps = false
+    /// When it was last looked at, or opened if nobody has yet. Nothing: from before 0.9.0.
+    var seen: Date?
 
     var displayTitle: String {
         if !title.isEmpty { return title }
@@ -39,6 +41,18 @@ struct ClosedGroup: Codable, Identifiable, Equatable {
     var name: String
     var pages: [SavedPage]
     var closedAt: Date
+    /// Many closed at once: where each stood, so that all come back as they were.
+    var parts: [Part]?
+    /// The tab that was in use, if it was among them.
+    var current: UUID?
+
+    struct Part: Codable, Equatable {
+        var group: UUID
+        var name: String?
+        var index: Int
+        var tabs: [Tab]
+        var places: [Int]
+    }
 }
 
 /// Every open tab, in order, with the rules for where tabs go. No UI and no web views in here.
@@ -98,6 +112,9 @@ struct TabSession: Codable, Equatable {
 
     mutating func select(_ id: UUID) {
         guard id != currentID, tab(id) != nil else { return }
+        let now = Date()
+        update(currentID) { $0.seen = now }
+        update(id) { $0.seen = now }
         currentID = id
         lastOpened = nil
         dropEmptyTabs()
@@ -113,7 +130,7 @@ struct TabSession: Codable, Equatable {
     @discardableResult
     mutating func openFrom(_ parent: UUID, _ url: URL?, title: String = "") -> UUID {
         guard let at = place(of: parent) else { return openAtEnd(url, title: title) }
-        let tab = Tab(url: url, title: title, opener: parent)
+        let tab = Tab(url: url, title: title, opener: parent, seen: Date())
         var index = at.tab
         if parent == currentID, let last = lastOpened, let after = place(of: last),
            after.group == at.group, after.tab > index { index = after.tab }
@@ -125,7 +142,7 @@ struct TabSession: Codable, Equatable {
     /// Searches and bookmarks: a group of its own at the right end.
     @discardableResult
     mutating func openAtEnd(_ url: URL?, title: String = "") -> UUID {
-        let tab = Tab(url: url, title: title, opener: current.url == nil ? nil : currentID)
+        let tab = Tab(url: url, title: title, opener: current.url == nil ? nil : currentID, seen: Date())
         groups.append(TabGroup(tabs: [tab]))
         return tab.id
     }
@@ -134,7 +151,7 @@ struct TabSession: Codable, Equatable {
     @discardableResult
     mutating func openTogether(_ pages: [SavedPage], name: String?) -> UUID? {
         guard !pages.isEmpty else { return nil }
-        var tabs = pages.map { Tab(url: $0.url, title: $0.title) }
+        var tabs = pages.map { Tab(url: $0.url, title: $0.title, seen: Date()) }
         tabs[0].opener = current.url == nil ? nil : currentID
         for i in tabs.indices.dropFirst() { tabs[i].opener = tabs[0].id }
         groups.append(TabGroup(name: tabs.count > 1 ? name : nil, tabs: tabs))
@@ -195,10 +212,68 @@ struct TabSession: Codable, Equatable {
     mutating func reopen(closed id: UUID) -> UUID? {
         guard let i = closed.firstIndex(where: { $0.id == id }) else { return nil }
         let entry = closed.remove(at: i)
+        if let parts = entry.parts { 
+            let first = putBack(parts)
+            return entry.current ?? first
+        }
         return openTogether(entry.pages, name: entry.name)
     }
 
     mutating func forgetClosed() { closed = [] }
+
+    // MARK: Closing many
+
+    /// All but those looked at last. `kept` are on the screen and count as the newest.
+    func older(than count: Int, keeping kept: Set<UUID>) -> Set<UUID> {
+        // Of two that nobody looked at since 0.9.0 the one further on in the list counts as newer.
+        let order = allTabs.enumerated().filter { $0.element.url != nil }.sorted { a, b in
+            let (x, y) = (kept.contains(a.element.id), kept.contains(b.element.id))
+            if x != y { return x }
+            let (s, t) = (a.element.seen ?? .distantPast, b.element.seen ?? .distantPast)
+            return s != t ? s > t : a.offset > b.offset
+        }
+        return Set(order.dropFirst(max(count, kept.count)).map(\.element.id))
+    }
+
+    /// All but the groups these are in.
+    func others(than kept: Set<UUID>) -> Set<UUID> {
+        Set(groups.filter { group in !group.tabs.contains { kept.contains($0.id) } }.flatMap(\.tabs).filter { $0.url != nil }.map(\.id))
+    }
+
+    var allPages: Set<UUID> { Set(allTabs.filter { $0.url != nil }.map(\.id)) }
+
+    /// Closes them as one entry of the recently closed list.
+    mutating func close(tabs ids: Set<UUID>, at date: Date = Date()) -> UUID? {
+        var parts: [ClosedGroup.Part] = []
+        for (g, group) in groups.enumerated() {
+            let going = group.tabs.enumerated().filter { ids.contains($0.element.id) && $0.element.url != nil }
+            guard !going.isEmpty else { continue }
+            parts.append(.init(group: group.id, name: group.name, index: g, tabs: going.map(\.element), places: going.map(\.offset)))
+        }
+        guard !parts.isEmpty else { return nil }
+        let pages = parts.flatMap(\.tabs).compactMap { tab in tab.url.map { SavedPage(url: $0, title: tab.title) } }
+        let kept = ClosedGroup(name: "まとめて消したタブ", pages: pages, closedAt: date, parts: parts, current: ids.contains(currentID) ? currentID : nil)
+        closed.insert(kept, at: 0)
+        if closed.count > Self.closedLimit { closed.removeLast(closed.count - Self.closedLimit) }
+        let gone = Set(parts.flatMap(\.tabs).map(\.id))
+        for g in groups.indices { groups[g].tabs.removeAll { gone.contains($0.id) } }
+        lastOpened = nil
+        tidy()
+        return kept.id
+    }
+
+    /// From the front to the back: so each finds the place it had. Returns the first tab.
+    private mutating func putBack(_ parts: [ClosedGroup.Part]) -> UUID? {
+        for part in parts {
+            if let g = groups.firstIndex(where: { $0.id == part.group }) {
+                for (tab, place) in zip(part.tabs, part.places) { groups[g].tabs.insert(tab, at: min(place, groups[g].tabs.count)) }
+            } else {
+                groups.insert(TabGroup(id: part.group, name: part.name, tabs: part.tabs), at: min(part.index, groups.count))
+            }
+        }
+        lastOpened = nil
+        return parts.first?.tabs.first?.id
+    }
 
     // MARK: Moving
 

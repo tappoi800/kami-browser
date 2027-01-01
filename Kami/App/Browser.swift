@@ -468,10 +468,35 @@ final class Browser: ObservableObject {
         notices.send(Notice(text: text, action: "元に戻す") { [weak self] in self?.reopen(entry, go: false) })
     }
 
+    enum Many { case older, others, all }
+
+    /// How many stay when the older ones are closed.
+    static let recentTabs = 50
+
+    func tabs(toClose which: Many) -> Set<UUID> {
+        let onScreen = Set(split?.both ?? [session.currentID])
+        switch which {
+        case .older: return session.older(than: Self.recentTabs, keeping: onScreen)
+        case .others: return session.others(than: onScreen)
+        case .all: return session.allPages
+        }
+    }
+
+    func close(_ which: Many) {
+        let ids = tabs(toClose: which)
+        var entry: UUID?
+        change { entry = $0.close(tabs: ids) }
+        shown.send()
+        guard let entry else { return }
+        notices.send(Notice(text: "\(ids.count)枚を消しました", action: "元に戻す") { [weak self] in self?.reopen(entry, go: false) })
+    }
+
     func reopen(_ closed: UUID, go: Bool) {
         var first: UUID?
+        let many = session.closed.first { $0.id == closed }?.parts != nil
         change { first = $0.reopen(closed: closed) }
-        if go, let first { select(first) } else { shown.send() }
+        // After all were closed there is only an empty tab: back to the one that was in use.
+        if go || (many && session.current.url == nil), let first { select(first) } else { shown.send() }
     }
 
     func forgetClosed() { change { $0.forgetClosed() } }
