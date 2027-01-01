@@ -48,6 +48,8 @@ final class TabGridViewController: UIViewController, UIGestureRecognizerDelegate
         let more = UIButton.symbol("clock.arrow.circlepath", label: "最近閉じたタブ") { [weak self] in self?.showClosed() }
         let done = UIButton(configuration: .filled(), primaryAction: UIAction(title: "完了") { [weak self] _ in self?.dismiss(animated: true) })
         done.configuration?.cornerStyle = .capsule
+        // Held: closing many at once. Made anew each time, for the numbers in it.
+        done.menu = UIMenu(children: [UIDeferredMenuElement.uncached { [weak self, weak done] give in give(self?.closing(from: done) ?? []) }])
         let row = UIStackView(arrangedSubviews: [heading, UIView(), more, done])
         row.spacing = 10
         row.alignment = .center
@@ -103,6 +105,27 @@ final class TabGridViewController: UIViewController, UIGestureRecognizerDelegate
             let most = max(0, scroll.contentSize.height - scroll.bounds.height)
             scroll.contentOffset.y = min(most, max(0, place.frame.minY - scroll.bounds.height / 3))
         }
+    }
+
+    private func closing(from button: UIView?) -> [UIMenuElement] {
+        func item(_ title: String, _ symbol: String, _ which: Browser.Many, _ run: @escaping (Int) -> Void) -> UIAction {
+            let count = browser.tabs(toClose: which).count
+            return UIAction(title: title, subtitle: count == 0 ? "消すタブはありません" : "\(count)枚を消す", image: UIImage(systemName: symbol),
+                            attributes: count == 0 ? .disabled : .destructive) { _ in run(count) }
+        }
+        return [
+            item("直近\(Browser.recentTabs)件を残して消す", "clock", .older) { [weak self] _ in self?.browser.close(.older) },
+            item("今のグループ以外を消す", "square.stack", .others) { [weak self] _ in self?.browser.close(.others) },
+            item("全部消す", "trash", .all) { [weak self, weak button] count in self?.askToCloseAll(count, from: button) },
+        ]
+    }
+
+    private func askToCloseAll(_ count: Int, from button: UIView?) {
+        let alert = UIAlertController(title: "\(count)枚のタブを全部消しますか？", message: "「最近閉じたタブ」から、まとめて戻せます。", preferredStyle: .actionSheet)
+        alert.addAction(UIAlertAction(title: "全部消す", style: .destructive) { [weak self] _ in self?.browser.close(.all) })
+        alert.addAction(UIAlertAction(title: "やめる", style: .cancel))
+        alert.popoverPresentationController?.sourceView = button ?? view
+        present(alert, animated: true)
     }
 
     // MARK: Layout
